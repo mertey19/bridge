@@ -52,6 +52,7 @@ class ControlSessionWindow : Form
         public IntPtr extra;
     }
     bool isDragging = false;
+    IntPtr dragWindow = IntPtr.Zero;
     Stopwatch timeSinceHeartbeat = Stopwatch.StartNew();
     Timer heartbeatTimer = new Timer { Interval = 200 };
     static bool IsNotepadWindow(IntPtr handle)
@@ -82,6 +83,7 @@ class ControlSessionWindow : Form
         if (isDragging)
         {
             isDragging = false;
+            dragWindow = IntPtr.Zero;
             try
             {
                 SendMouseInput(4);
@@ -107,7 +109,8 @@ class ControlSessionWindow : Form
             ReleaseMouseButton();
             return;
         }
-        if (!IsNotepadWindow(GetForegroundWindow()))
+        IntPtr target = GetForegroundWindow();
+        if (!IsNotepadWindow(target) || (isDragging && target != dragWindow))
         {
             ReleaseMouseButton();
             throw new InvalidOperationException();
@@ -119,8 +122,8 @@ class ControlSessionWindow : Form
                 throw new InvalidOperationException();
             foreach (char c in text)
             {
-                if (Char.IsControl(c) || !IsNotepadWindow(GetForegroundWindow()))
-                    break;
+                if (Char.IsControl(c) || GetForegroundWindow() != target)
+                    throw new InvalidOperationException();
                 foreach (uint flags in new uint[] { 4, 6 })
                     SendSingleInput(
                         new INPUT { type = 1,
@@ -151,6 +154,7 @@ class ControlSessionWindow : Form
             {
                 SendMouseInput(2);
                 isDragging = true;
+                dragWindow = target;
             }
             break;
         case "scroll":
@@ -193,6 +197,8 @@ class ControlSessionWindow : Form
         SystemEvents.SessionSwitch += OnSessionSwitch;
         heartbeatTimer.Tick += (s, ev) =>
         {
+            if (isDragging && GetForegroundWindow() != dragWindow)
+                ReleaseMouseButton();
             if (timeSinceHeartbeat.ElapsedMilliseconds > 3200)
                 Close();
         };
@@ -224,9 +230,16 @@ class ControlSessionWindow : Form
     static void Main(string[] args)
     {
         Application.EnableVisualStyles();
-        var sessionWindow = new ControlSessionWindow { TopMost = true, Text = "Bridge · " + args[0], Width = 400,
-                                                       Height = 100, StartPosition = FormStartPosition.CenterScreen };
-        var stop = new Button { Text = "Kontrolü durdur · Ctrl+Alt+F12", Dock = DockStyle.Fill };
+        var sessionWindow = new ControlSessionWindow {
+            TopMost = true, Text = "Bridge · " + args[0], Width = 420, Height = 112,
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, Padding = new Padding(10),
+            BackColor = Color.FromArgb(16, 30, 64)
+        };
+        var stop = new Button { Text = "Kontrolü durdur · Ctrl+Alt+F12", Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(180, 34, 58), ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
+        stop.FlatAppearance.BorderSize = 0;
         stop.Click += (s, e) => sessionWindow.Close();
         sessionWindow.Controls.Add(stop);
         Application.Run(sessionWindow);

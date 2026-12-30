@@ -20,7 +20,8 @@ class ClipboardStation
     static int Main(string[] args)
     {
         var old = GetProcessWindowStation();
-        var station = CreateWindowStation("BridgeTest" + Guid.NewGuid().ToString("N"), 1, 0x02000000, IntPtr.Zero);
+        const uint clipboardAndDesktop = 0x0002 | 0x0008 | 0x0004 | 0x0010 | 0x0020;
+        var station = CreateWindowStation("BridgeTest" + Guid.NewGuid().ToString("N"), 1, clipboardAndDesktop, IntPtr.Zero);
         if (station == IntPtr.Zero)
         {
             Console.WriteLine("CreateWindowStation error " + Marshal.GetLastWin32Error());
