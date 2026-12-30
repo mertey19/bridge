@@ -11,16 +11,16 @@ import {
   validateLocalPath,
 } from '../../crates/core/guard.mjs'
 import { sendJson, decodeJson, readBody } from '../../crates/transport/tls.mjs'
-export async function startWebGateway(peer, stage) {
+export async function startWebGateway(peer, stageUpload) {
   const host = process.env.BRIDGE_WEB_HOST
   const cert = fs.readFileSync(process.env.BRIDGE_WEB_CERT)
   const key = fs.readFileSync(process.env.BRIDGE_WEB_KEY)
-  const leaf = new X509Certificate(cert)
+  const serverCertificate = new X509Certificate(cert)
   check(
-    leaf.checkHost(host) &&
-      leaf.issuer !== leaf.subject &&
-      Date.parse(leaf.validTo) > Date.now() &&
-      Date.parse(leaf.validFrom) < Date.now(),
+    serverCertificate.checkHost(host) &&
+      serverCertificate.issuer !== serverCertificate.subject &&
+      Date.parse(serverCertificate.validTo) > Date.now() &&
+      Date.parse(serverCertificate.validFrom) < Date.now(),
     'IDENTITY',
   )
   check(process.env.BRIDGE_WEB_TRUSTED === 'yes', 'IDENTITY')
@@ -30,105 +30,109 @@ export async function startWebGateway(peer, stage) {
     csrf,
     expires = 0,
     scope,
-    file,
-    busy = false
+    downloadPath,
+    uploadInProgress = false
   function revoke() {
-    ticket = session = csrf = file = scope = null
+    ticket = session = csrf = downloadPath = scope = null
     expires = 0
   }
-  function issue(type, id) {
+  function issue(requestedScope, transferId) {
     revoke()
-    check(['upload', 'download', 'shortcut'].includes(type))
-    if (type === 'download') {
-      const j = peer.job(id, null, 'in')
-      check(j.status === 'done' && j.kind === 'file')
-      file = validateLocalPath(j.file)
-      check(fs.statSync(file).size <= 32 * 1024 * 1024, 'TOO_LARGE')
+    check(['upload', 'download', 'shortcut'].includes(requestedScope))
+    if (requestedScope === 'download') {
+      const transfer = peer.job(transferId, null, 'in')
+      check(transfer.status === 'done' && transfer.kind === 'file')
+      downloadPath = validateLocalPath(transfer.file)
+      check(fs.statSync(downloadPath).size <= 32 * 1024 * 1024, 'TOO_LARGE')
     }
-    scope = type
+    scope = requestedScope
     ticket = randomBytes(32).toString('base64url')
     expires = Date.now() + 120000
     return { ticket, origin, expires }
   }
-  async function handle(req, res) {
-    check(req.headers.host === host + ':47362', 'DENIED')
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader(
+  async function handleRequest(request, response) {
+    check(request.headers.host === host + ':47362', 'DENIED')
+    response.setHeader('Cache-Control', 'no-store')
+    response.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; style-src 'unsafe-inline'",
     )
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    if (req.method === 'GET' && ['/', '/client.js'].includes(req.url)) {
-      res.setHeader('Content-Type', req.url === '/' ? 'text/html; charset=utf-8' : 'text/javascript')
-      return res.end(
-        fs.readFileSync(new URL(req.url === '/' ? 'index.html' : 'client.js', import.meta.url)),
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    if (request.method === 'GET' && ['/', '/client.js'].includes(request.url)) {
+      response.setHeader(
+        'Content-Type',
+        request.url === '/' ? 'text/html; charset=utf-8' : 'text/javascript',
+      )
+      return response.end(
+        fs.readFileSync(new URL(request.url === '/' ? 'index.html' : 'client.js', import.meta.url)),
       )
     }
-    check(req.method === 'POST' && Date.now() < expires, 'EXPIRED')
+    check(request.method === 'POST' && Date.now() < expires, 'EXPIRED')
     if (scope === 'shortcut') {
       check(
-        req.url === '/upload' &&
-          !req.headers.origin &&
+        request.url === '/upload' &&
+          !request.headers.origin &&
           ticket &&
-          req.headers.authorization === 'Bearer ' + ticket,
+          request.headers.authorization === 'Bearer ' + ticket,
         'DENIED',
       )
     } else {
-      check(req.headers.origin === origin, 'DENIED')
-      if (req.url === '/login') {
-        const m = decodeJson(await readBody(req, 256))
-        check(ticket && m.token === ticket, 'DENIED')
+      check(request.headers.origin === origin, 'DENIED')
+      if (request.url === '/login') {
+        const login = decodeJson(await readBody(request, 256))
+        check(ticket && login.token === ticket, 'DENIED')
         ticket = null
         session = randomBytes(32).toString('hex')
         csrf = randomBytes(32).toString('hex')
-        res.setHeader(
+        response.setHeader(
           'Set-Cookie',
           '__Host-bridge=' + session + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=120',
         )
-        return sendJson(res, { csrf, scope })
+        return sendJson(response, { csrf, scope })
       }
       check(
         session &&
-          req.headers.cookie?.split('; ').includes('__Host-bridge=' + session) &&
-          req.headers['x-csrf'] === csrf,
+          request.headers.cookie?.split('; ').includes('__Host-bridge=' + session) &&
+          request.headers['x-csrf'] === csrf,
         'DENIED',
       )
     }
-    check(!busy, 'BUSY')
+    check(!uploadInProgress, 'BUSY')
     if (scope === 'download') {
-      check(req.url === '/download')
-      const source = fs.createReadStream(validateLocalPath(file))
-      res.writeHead(200, {
+      check(request.url === '/download')
+      const downloadStream = fs.createReadStream(validateLocalPath(downloadPath))
+      response.writeHead(200, {
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
+        'Content-Disposition':
+          "attachment; filename*=UTF-8''" + encodeURIComponent(path.basename(downloadPath)),
       })
       revoke()
-      source.on('error', () => res.destroy())
-      res.on('close', () => source.destroy())
-      source.pipe(res)
+      downloadStream.on('error', () => response.destroy())
+      response.on('close', () => downloadStream.destroy())
+      downloadStream.pipe(response)
     } else {
-      check(req.url === '/upload')
-      const name = validateFileName(decodeURIComponent(req.headers['x-name'] || 'Bridge.bin'))
-      busy = true
-      const auth = ticket || session
-      let tmp
+      check(request.url === '/upload')
+      const name = validateFileName(decodeURIComponent(request.headers['x-name'] || 'Bridge.bin'))
+      uploadInProgress = true
+      const uploadCredential = ticket || session
+      let stagedFile
       try {
-        tmp = await stage(peer, req, name, 'file', 32 * 1024 * 1024)
-        check(auth === (ticket || session) && Date.now() < expires, 'EXPIRED')
-        fs.linkSync(tmp, availablePath(peer.inbox, name))
+        stagedFile = await stageUpload(peer, request, name, 'file', 32 * 1024 * 1024)
+        check(uploadCredential === (ticket || session) && Date.now() < expires, 'EXPIRED')
+        fs.linkSync(stagedFile, availablePath(peer.inbox, name))
         revoke()
-        sendJson(res, { saved: true })
+        sendJson(response, { saved: true })
       } finally {
-        if (tmp) fs.unlinkSync(tmp)
-        busy = false
+        if (stagedFile) fs.unlinkSync(stagedFile)
+        uploadInProgress = false
       }
     }
   }
   const server = https.createServer(
     { key, cert, minVersion: 'TLSv1.3', requestTimeout: 60000 },
-    (req, res) =>
-      handle(req, res).catch((e) => {
-        if (!res.headersSent) sendJson(res, { error: protocolErrorCode(e) }, 403)
+    (request, response) =>
+      handleRequest(request, response).catch((error) => {
+        if (!response.headersSent) sendJson(response, { error: protocolErrorCode(error) }, 403)
       }),
   )
   server.maxConnections = 8

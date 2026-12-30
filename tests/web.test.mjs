@@ -10,15 +10,15 @@ import { stageUpload } from '../apps/desktop/server.mjs'
 import { BridgePeer } from '../crates/transport/peer.mjs'
 import { readBody } from '../crates/transport/tls.mjs'
 
-test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut', async (t) => {
-  let clean
-  const root = workspace({ after: (f) => (clean = f) })
-  const p = await new BridgePeer(path.join(root, 'Peer'), 'Web test').open()
+test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut', async (context) => {
+  let cleanup
+  const root = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
+  const peer = await new BridgePeer(path.join(root, 'Peer'), 'Web test').open()
   let web
-  t.after(() => {
+  context.after(() => {
     web?.close()
-    p.close()
-    clean()
+    peer.close()
+    cleanup()
   })
   const ca = await selfsigned.generate([{ name: 'commonName', value: 'test CA' }], {
     keyType: 'ec',
@@ -45,12 +45,12 @@ test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only sho
   fs.writeFileSync(process.env.BRIDGE_WEB_KEY, site.private)
   process.env.BRIDGE_WEB_HOST = 'wrong.local'
   process.env.BRIDGE_WEB_TRUSTED = 'yes'
-  await assert.rejects(startWebGateway(p, stageUpload), /IDENTITY/)
+  await assert.rejects(startWebGateway(peer, stageUpload), /IDENTITY/)
   process.env.BRIDGE_WEB_HOST = host
-  web = await startWebGateway(p, stageUpload)
+  web = await startWebGateway(peer, stageUpload)
   const post = (route, data, headers = {}) =>
     new Promise((resolve, reject) => {
-      const r = https.request(
+      const request = https.request(
         {
           host: '127.0.0.1',
           port: 47362,
@@ -60,13 +60,17 @@ test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only sho
           path: route,
           headers: { Host: host + ':47362', 'Content-Length': Buffer.byteLength(data), ...headers },
         },
-        async (r) => {
-          const result = await readBody(r)
-          resolve({ code: r.statusCode, cookie: r.headers['set-cookie']?.[0], data: JSON.parse(result) })
+        async (response) => {
+          const result = await readBody(response)
+          resolve({
+            code: response.statusCode,
+            cookie: response.headers['set-cookie']?.[0],
+            data: JSON.parse(result),
+          })
         },
       )
-      r.on('error', reject)
-      r.end(data)
+      request.on('error', reject)
+      request.end(data)
     })
   const { origin, ticket } = web.issue('upload')
   const token = JSON.stringify({ token: ticket })
@@ -79,7 +83,7 @@ test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only sho
   assert.equal((await post('/upload', 'test', headers)).code, 403)
   headers['X-CSRF'] = auth.data.csrf
   assert.equal((await post('/upload', 'test', headers)).code, 200)
-  assert.equal(fs.readFileSync(path.join(p.inbox, 'Web.txt'), 'utf8'), 'test')
+  assert.equal(fs.readFileSync(path.join(peer.inbox, 'Web.txt'), 'utf8'), 'test')
   assert.equal((await post('/upload', 'test', headers)).code, 403)
   const shortcut = () => ({ authorization: 'Bearer ' + web.issue('shortcut').ticket })
   const first = shortcut()
@@ -87,5 +91,5 @@ test('trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only sho
   web.revoke()
   assert.equal((await post('/upload', 'data', first)).code, 403)
   assert.equal((await post('/upload', 'data', shortcut())).code, 200)
-  assert.equal(fs.readFileSync(path.join(p.inbox, 'Bridge.bin'), 'utf8'), 'data')
+  assert.equal(fs.readFileSync(path.join(peer.inbox, 'Bridge.bin'), 'utf8'), 'data')
 })

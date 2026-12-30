@@ -29,17 +29,17 @@ const assets = {
   '/app.css': ['app.css', 'text/css'],
   '/bridge.svg': ['bridge.svg', 'image/svg+xml'],
 }
-const root = path.resolve(
+const defaultProfileDir = path.resolve(
   process.env.BRIDGE_PROFILE_DIR ||
     path.join(
       process.env.LOCALAPPDATA || path.join(os.homedir(), 'Library', 'Application Support'),
       'BridgeLocal',
     ),
 )
-export async function stageUpload(peer, req, name, kind, limit = protocol.maxFile) {
+export async function stageUpload(peer, request, name, kind, maxBytes = protocol.maxFile) {
   check(['file', 'link', 'clipboard'].includes(kind))
-  const size = Number(req.headers['content-length'])
-  check(Number.isSafeInteger(size) && size >= 0 && size <= limit, 'TOO_LARGE')
+  const size = Number(request.headers['content-length'])
+  check(Number.isSafeInteger(size) && size >= 0 && size <= maxBytes, 'TOO_LARGE')
   if (kind === 'link') check(size <= 8192, 'TOO_LARGE')
   if (kind === 'clipboard')
     check(size <= protocol.clipboard.maxBytes && /\.(txt|png)$/i.test(name), 'TOO_LARGE')
@@ -49,48 +49,48 @@ export async function stageUpload(peer, req, name, kind, limit = protocol.maxFil
     validateLocalPath(peer.cache, true),
     randomUUID() + path.extname(validateFileName(name)),
   )
-  const fd = fs.openSync(file, 'wx', 0o600)
-  let received = 0
-  let valid = false
+  const fileHandle = fs.openSync(file, 'wx', 0o600)
+  let receivedBytes = 0
+  let uploadComplete = false
   try {
-    for await (const chunk of req) {
-      received += chunk.length
-      check(received <= size, 'TOO_LARGE')
-      check(fs.writeSync(fd, chunk) === chunk.length, 'SPACE')
+    for await (const chunk of request) {
+      receivedBytes += chunk.length
+      check(receivedBytes <= size, 'TOO_LARGE')
+      check(fs.writeSync(fileHandle, chunk) === chunk.length, 'SPACE')
     }
-    check(received === size)
-    fs.fsyncSync(fd)
+    check(receivedBytes === size)
+    fs.fsyncSync(fileHandle)
     if (kind === 'link') parseWebLink(fs.readFileSync(file, 'utf8'))
-    valid = true
+    uploadComplete = true
     return file
   } finally {
-    fs.closeSync(fd)
-    if (!valid) fs.unlinkSync(file)
+    fs.closeSync(fileHandle)
+    if (!uploadComplete) fs.unlinkSync(file)
   }
 }
 export async function startDesktop({
-  dir = root,
+  dir: profileDir = defaultProfileDir,
   host = '127.0.0.1',
   port = 0,
   name = process.env.BRIDGE_DEVICE_NAME || os.hostname(),
   web = false,
 } = {}) {
-  const peer = new BridgePeer(dir, name)
+  const peer = new BridgePeer(profileDir, name)
   if (host === 'saved') {
-    const saved = peer.setting('bind')
-    host = addresses().includes(saved) ? saved : '127.0.0.1'
+    const savedHost = peer.setting('bind')
+    host = addresses().includes(savedHost) ? savedHost : '127.0.0.1'
   }
   await peer.open(host, port)
   const companion = web ? await startWebGateway(peer, stageUpload) : null
   const discovery = process.env.BRIDGE_DISCOVERY !== '0' ? discover(peer) : null
-  let code = randomBytes(9).toString('base64url')
-  const key = randomBytes(32).toString('hex')
+  let loginCode = randomBytes(9).toString('base64url')
+  const sessionKey = randomBytes(32).toString('hex')
   let origin,
-    attempts = 0,
-    uploading = 0,
-    busy = false,
+    loginAttempts = 0,
+    activeUploads = 0,
+    sending = false,
     stopping = false
-  const started = Date.now()
+  const startedAt = Date.now()
   async function handleCommand(command) {
     const { pin, id, action } = command
     switch (action) {
@@ -194,10 +194,15 @@ export async function startDesktop({
         stopControls(peer)
         break
       case 'playback': {
-        const { group, op, player } = command
+        const { group, op: operation, player } = command
         check(group === 'presentation' || group === 'media')
-        check(typeof op === 'string' && op.length <= 16)
-        return await peer.call(pin, group, { op, player, id: randomUUID(), at: Date.now() })
+        check(typeof operation === 'string' && operation.length <= 16)
+        return await peer.call(pin, group, {
+          op: operation,
+          player,
+          id: randomUUID(),
+          at: Date.now(),
+        })
       }
       case 'monitor':
         return await peer.call(pin, 'monitor')
@@ -217,85 +222,88 @@ export async function startDesktop({
     }
     return {}
   }
-  async function handleRequest(req, res) {
-    check('http://' + req.headers.host === origin, 'DENIED')
-    res.setHeader(
+  async function handleRequest(request, response) {
+    check('http://' + request.headers.host === origin, 'DENIED')
+    response.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'",
     )
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Referrer-Policy', 'no-referrer')
-    res.setHeader('Cache-Control', 'no-store')
-    if (req.method === 'GET' && Object.hasOwn(assets, req.url)) {
-      const [file, type] = assets[req.url]
-      const data = fs.readFileSync(new URL('./dist/' + file, import.meta.url))
-      res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' })
-      res.end(data)
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    response.setHeader('Referrer-Policy', 'no-referrer')
+    response.setHeader('Cache-Control', 'no-store')
+    if (request.method === 'GET' && Object.hasOwn(assets, request.url)) {
+      const [file, contentType] = assets[request.url]
+      const asset = fs.readFileSync(new URL('./dist/' + file, import.meta.url))
+      response.writeHead(200, { 'Content-Type': contentType + '; charset=utf-8' })
+      response.end(asset)
       return
     }
-    check(req.method === 'POST' && req.headers.origin === origin, 'DENIED')
-    if (req.url === '/login') {
-      const supplied = decodeJson(await readBody(req, 128)).code
+    check(request.method === 'POST' && request.headers.origin === origin, 'DENIED')
+    if (request.url === '/login') {
+      const submittedCode = decodeJson(await readBody(request, 128)).code
       check(
-        code && Date.now() - started < 600000 && ++attempts <= 16 && supplied === code,
+        loginCode &&
+          Date.now() - startedAt < 600000 &&
+          ++loginAttempts <= 16 &&
+          submittedCode === loginCode,
         'DENIED',
       )
-      code = null
-      return sendJson(res, { key })
+      loginCode = null
+      return sendJson(response, { key: sessionKey })
     }
-    check(req.headers.authorization === 'Bearer ' + key, 'DENIED')
-    if (req.url === '/upload') {
-      check(uploading < 2, 'BUSY')
-      const pin = req.headers['x-peer'],
-        kind = req.headers['x-kind']
+    check(request.headers.authorization === 'Bearer ' + sessionKey, 'DENIED')
+    if (request.url === '/upload') {
+      check(activeUploads < 2, 'BUSY')
+      const pin = request.headers['x-peer'],
+        kind = request.headers['x-kind']
       peer.peer(pin, kind)
-      const uploadName = validateFileName(decodeURIComponent(req.headers['x-name']))
-      uploading++
-      let file
+      const uploadName = validateFileName(decodeURIComponent(request.headers['x-name']))
+      activeUploads++
+      let stagedFile
       try {
-        file = await stageUpload(peer, req, uploadName, kind)
-        const id = await peer.queue(pin, file, kind, uploadName)
+        stagedFile = await stageUpload(peer, request, uploadName, kind)
+        const transferId = await peer.queue(pin, stagedFile, kind, uploadName)
         peer.setting('last', pin)
-        return sendJson(res, { id })
-      } catch (e) {
-        if (file && fs.existsSync(file)) fs.unlinkSync(file)
-        throw e
+        return sendJson(response, { id: transferId })
+      } catch (error) {
+        if (stagedFile && fs.existsSync(stagedFile)) fs.unlinkSync(stagedFile)
+        throw error
       } finally {
-        uploading--
+        activeUploads--
       }
     }
-    check(req.url === '/api')
-    sendJson(res, await handleCommand(decodeJson(await readBody(req))))
+    check(request.url === '/api')
+    sendJson(response, await handleCommand(decodeJson(await readBody(request))))
   }
-  const server = http.createServer({ requestTimeout: 120000 }, (req, res) =>
-    handleRequest(req, res).catch((e) => {
-      if (!res.headersSent) sendJson(res, { error: protocolErrorCode(e) }, 403)
+  const server = http.createServer({ requestTimeout: 120000 }, (request, response) =>
+    handleRequest(request, response).catch((error) => {
+      if (!response.headersSent) sendJson(response, { error: protocolErrorCode(error) }, 403)
     }),
   )
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   origin = 'http://127.0.0.1:' + server.address().port
-  const retry = new Map()
+  const retriesByPin = new Map()
   async function reconnect(pin) {
-    const last = retry.get(pin)
-    if (last?.active || last?.next > Date.now()) return
-    retry.set(pin, { active: true })
+    const previousAttempt = retriesByPin.get(pin)
+    if (previousAttempt?.active || previousAttempt?.next > Date.now()) return
+    retriesByPin.set(pin, { active: true })
     try {
       await peer.call(pin, 'hello')
-      retry.delete(pin)
+      retriesByPin.delete(pin)
     } catch (error) {
       if (stopping) return
-      const delay = Math.min(30000, (last?.delay || 2000) * 2)
-      retry.set(pin, { delay, next: Date.now() + delay })
+      const delayMs = Math.min(30000, (previousAttempt?.delay || 2000) * 2)
+      retriesByPin.set(pin, { delay: delayMs, next: Date.now() + delayMs })
       if (!['OFFLINE', 'IDENTITY', 'DENIED'].includes(error.message)) return
-      for (const item of discovery?.list().items || []) {
-        if (stopping || item.label !== 'Bridge-' + pin.slice(0, 10)) continue
+      for (const candidate of discovery?.list().items || []) {
+        if (stopping || candidate.label !== 'Bridge-' + pin.slice(0, 10)) continue
         try {
-          await peer.refreshAddress(pin, item)
-          retry.delete(pin)
+          await peer.refreshAddress(pin, candidate)
+          retriesByPin.delete(pin)
           return
-        } catch (e) {
-          if (e.message === 'DENIED') return
+        } catch (refreshError) {
+          if (refreshError.message === 'DENIED') return
         }
       }
     }
@@ -307,16 +315,16 @@ export async function startDesktop({
       for (const { pin } of peer.all('SELECT pin FROM peers WHERE port IS NOT NULL LIMIT 24'))
         void reconnect(pin)
     }
-    if (busy) return
-    const row = peer.one(
+    if (sending) return
+    const nextTransfer = peer.one(
       "SELECT id FROM jobs JOIN peers USING(pin) WHERE dir='out' AND status IN ('queued','waiting') AND port IS NOT NULL ORDER BY touched LIMIT 1",
     )
-    if (row && !(retry.get(peer.job(row.id).pin)?.next > Date.now())) {
-      busy = true
+    if (nextTransfer && !(retriesByPin.get(peer.job(nextTransfer.id).pin)?.next > Date.now())) {
+      sending = true
       peer
-        .send(row.id)
+        .send(nextTransfer.id)
         .catch(() => {})
-        .finally(() => (busy = false))
+        .finally(() => (sending = false))
     }
   }, 800)
   function close() {
@@ -329,7 +337,7 @@ export async function startDesktop({
     discovery?.close()
     peer.close()
   }
-  return { origin, code, peer, close }
+  return { origin, code: loginCode, peer, close }
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const host = process.argv[2] || '127.0.0.1'
@@ -345,8 +353,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   if (process.send) process.send({ origin: app.origin, code: app.code })
   else {
     console.log('Bridge · ' + app.origin + '  [' + app.peer.host + ':' + app.peer.port + ']')
-    if (process.stdout.isTTY)
-      console.log('Single-use local code (10 min)  ' + app.code)
+    if (process.stdout.isTTY) console.log('Single-use local code (10 min)  ' + app.code)
     else if (process.env.BRIDGE_TAURI === '1')
       console.log(JSON.stringify({ origin: app.origin, code: app.code }))
     else console.error('Run npm start in an interactive terminal.')

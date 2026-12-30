@@ -1,44 +1,45 @@
-const $ = (id) => document.getElementById(id)
+const elementById = (elementId) => document.getElementById(elementId)
 let session
-$('go').onclick = async () => {
-  $('go').disabled = true
+elementById('go').onclick = async () => {
+  elementById('go').disabled = true
   try {
     if (!session) {
-      const response = await fetch('/login', {
+      const loginResponse = await fetch('/login', {
         method: 'POST',
-        body: JSON.stringify({ token: $('token').value }),
+        body: JSON.stringify({ token: elementById('token').value }),
       })
-      if (!response.ok) throw Error()
-      session = await response.json()
-      $('token').value = ''
-      $('token').hidden = true
-      $('file').hidden = session.scope !== 'upload'
-      $('go').textContent = session.scope === 'upload' ? 'Send' : 'Download'
-      $('info').textContent = 'One file · 2 minutes'
+      if (!loginResponse.ok) throw Error()
+      session = await loginResponse.json()
+      elementById('token').value = ''
+      elementById('token').hidden = true
+      elementById('file').hidden = session.scope !== 'upload'
+      elementById('go').textContent = session.scope === 'upload' ? 'Send' : 'Download'
+      elementById('info').textContent = 'One file · 2 minutes'
     } else {
-      const file = $('file').files[0]
+      const file = elementById('file').files[0]
       if (!file && session.scope === 'upload') return
-      const response = await fetch('/' + session.scope, {
+      const transferResponse = await fetch('/' + session.scope, {
         method: 'POST',
         headers: { 'X-CSRF': session.csrf, 'X-Name': encodeURIComponent(file?.name || '') },
         body: file || null,
       })
-      if (!response.ok) throw Error()
+      if (!transferResponse.ok) throw Error()
       if (session.scope === 'download') {
         const downloadLink = document.createElement('a')
-        downloadLink.href = URL.createObjectURL(await response.blob())
+        downloadLink.href = URL.createObjectURL(await transferResponse.blob())
         downloadLink.download = decodeURIComponent(
-          response.headers.get('Content-Disposition').split("''")[1],
+          transferResponse.headers.get('Content-Disposition').split("''")[1],
         )
         downloadLink.click()
         setTimeout(() => URL.revokeObjectURL(downloadLink.href), 30000)
       }
-      $('info').textContent = session.scope === 'upload' ? 'File saved.' : 'Download started.'
-      $('go').hidden = $('file').hidden = true
+      elementById('info').textContent =
+        session.scope === 'upload' ? 'File saved.' : 'Download started.'
+      elementById('go').hidden = elementById('file').hidden = true
     }
   } catch {
-    $('info').textContent = 'Check the code and your connection, then try again.'
+    elementById('info').textContent = 'Check the code and your connection, then try again.'
   } finally {
-    $('go').disabled = false
+    elementById('go').disabled = false
   }
 }
