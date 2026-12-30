@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "chunk": 262144,
+  "batch": 4194304,
+  "maxFile": 17179869184,
+  "permissions": ["file", "clipboard", "link", "folder", "media", "presentation", "monitor", "input"],
+  "errors": [
+    "VERSION",
+    "IDENTITY",
+    "INVITE",
+    "DENIED",
+    "EXPIRED",
+    "INVALID",
+    "BUSY",
+    "INTEGRITY",
+    "SPACE",
+    "OFFSET",
+    "CANCELLED",
+    "OFFLINE",
+    "UNAVAILABLE",
+    "CONFLICT",
+    "TOO_LARGE"
+  ]
+}
