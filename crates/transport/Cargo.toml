@@ -1,0 +1,8 @@
+[package]
+name="bridge-transport"
+edition.workspace=true
+version.workspace=true
+[dependencies]
+serde_json.workspace=true
+reqwest={version="0.12",default-features=false,features=["blocking","json","stream"]}
+percent-encoding="2"

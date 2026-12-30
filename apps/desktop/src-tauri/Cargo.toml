@@ -1,0 +1,16 @@
+[package]
+name="bridge"
+version.workspace=true
+edition.workspace=true
+[features]
+default= ["custom-protocol"]
+custom-protocol= ["tauri/custom-protocol"]
+[build-dependencies]
+tauri-build= {version="2",features= [] }
+[dependencies]
+tauri= {version="2",features= ["tray-icon", "image-png"] }
+tauri-plugin-autostart="2"
+serde_json.workspace=true
+bridge-core= {path="../../../crates/core"}
+bridge-platform= {path="../../../crates/platform"}
+bridge-transport= {path="../../../crates/transport"}

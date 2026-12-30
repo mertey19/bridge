@@ -1,0 +1,7 @@
+[package]
+name="bridge-platform"
+version.workspace=true
+edition.workspace=true
+[dependencies]
+rfd="0.15"
+bridge-core={path="../core"}
