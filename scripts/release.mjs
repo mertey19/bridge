@@ -25,6 +25,9 @@ const exclude = [
   'apps/desktop/src-tauri/gen',
   '*.exe',
   'apps/apple/Signing.yml',
+  'apps/apple/App/Info.plist',
+  'apps/apple/Share/Info.plist',
+  'crates/platform/TextEditSession',
   '*.xcconfig',
   '*.xcodeproj',
   '*.pem',
@@ -65,9 +68,10 @@ execFileSync(
   ],
   { windowsHide: true },
 )
-const names = execFileSync('tar.exe', ['-tf', archive], { windowsHide: true, encoding: 'utf8' }).split(
-  /\r?\n/,
-)
+const names = execFileSync('tar.exe', ['-tf', archive], {
+  windowsHide: true,
+  encoding: 'utf8',
+}).split(/\r?\n/)
 for (const name of names) {
   if (
     /(^|\/)(\.build|target|node_modules|out|Signing\.yml)(\/|$)|\.(exe|key|pfx|pem|sqlite.*)$/i.test(
@@ -90,5 +94,9 @@ for (const file of files) {
   const f = path.join(out, file)
   report.push({ file, size: fs.statSync(f).size, sha256: await hashFile(f) })
 }
+fs.writeFileSync(
+  path.join(out, 'SHA256SUMS'),
+  report.map((row) => row.sha256 + '  ' + row.file).join('\n') + '\n',
+)
 fs.writeFileSync(path.join(out, 'RELEASE.json'), JSON.stringify(report, null, 2) + '\n')
 console.table(report)

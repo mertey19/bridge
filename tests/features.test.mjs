@@ -66,37 +66,43 @@ test('live socket features', async (t) => {
       }
     },
   )
-  await t.test('binary PNG sent for explicit paste, permission withdrawn mid-transfer', async () => {
-    const file = path.join(dir, 'Clipboard.png')
-    const png = fs.readFileSync('apps/desktop/src-tauri/icons/icon.png')
-    fs.writeFileSync(file, png)
-    const id = await leftPeer.queue(rightPin, file, 'clipboard')
-    await leftPeer.send(id)
-    rightPeer.control(id, 'accept')
-    await leftPeer.send(id)
-    assert.deepEqual(fs.readFileSync(rightPeer.job(id).file), png)
-    const cancel = await leftPeer.queue(rightPin, file, 'clipboard')
-    await leftPeer.send(cancel)
-    rightPeer.control(cancel, 'accept')
-    rightPeer.permissions(leftPin, ['file', 'folder'])
-    await assert.rejects(leftPeer.send(cancel), /DENIED/)
-    assert.equal(rightPeer.job(cancel).status, 'cancelled')
-  })
-  await t.test('poll/download and confirmed receipt · receiver has no listening endpoint', async () => {
-    const file = path.join(dir, 'Return.txt')
-    fs.writeFileSync(file, 'return')
-    const id = await leftPeer.queue(rightPin, file)
-    const item = (await rightPeer.call(leftPin, 'poll')).items.find((i) => i.id === id)
-    const bytes = await rightPeer.call(leftPin, 'read/' + id, { offset: 0 }, true)
-    assert.equal(item.sha, hashBytes(bytes))
-    assert.notEqual(leftPeer.job(id).status, 'done')
-    await assert.rejects(
-      rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes('bad'), size: bytes.length }),
-      /INTEGRITY/,
-    )
-    await rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes(bytes), size: bytes.length })
-    assert.equal(leftPeer.job(id).status, 'done')
-  })
+  await t.test(
+    'binary PNG sent for explicit paste, permission withdrawn mid-transfer',
+    async () => {
+      const file = path.join(dir, 'Clipboard.png')
+      const png = fs.readFileSync('apps/desktop/src-tauri/icons/icon.png')
+      fs.writeFileSync(file, png)
+      const id = await leftPeer.queue(rightPin, file, 'clipboard')
+      await leftPeer.send(id)
+      rightPeer.control(id, 'accept')
+      await leftPeer.send(id)
+      assert.deepEqual(fs.readFileSync(rightPeer.job(id).file), png)
+      const cancel = await leftPeer.queue(rightPin, file, 'clipboard')
+      await leftPeer.send(cancel)
+      rightPeer.control(cancel, 'accept')
+      rightPeer.permissions(leftPin, ['file', 'folder'])
+      await assert.rejects(leftPeer.send(cancel), /DENIED/)
+      assert.equal(rightPeer.job(cancel).status, 'cancelled')
+    },
+  )
+  await t.test(
+    'poll/download and confirmed receipt · receiver has no listening endpoint',
+    async () => {
+      const file = path.join(dir, 'Return.txt')
+      fs.writeFileSync(file, 'return')
+      const id = await leftPeer.queue(rightPin, file)
+      const item = (await rightPeer.call(leftPin, 'poll')).items.find((i) => i.id === id)
+      const bytes = await rightPeer.call(leftPin, 'read/' + id, { offset: 0 }, true)
+      assert.equal(item.sha, hashBytes(bytes))
+      assert.notEqual(leftPeer.job(id).status, 'done')
+      await assert.rejects(
+        rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes('bad'), size: bytes.length }),
+        /INTEGRITY/,
+      )
+      await rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes(bytes), size: bytes.length })
+      assert.equal(leftPeer.job(id).status, 'done')
+    },
+  )
   await t.test(
     'sync preview, no-op pass, both changes preserved, rollback and permission denial',
     async () => {
@@ -140,9 +146,12 @@ test('live socket features', async (t) => {
       rightPeer.permissions(leftPin, enable)
       const left = path.join(dir, 'nested-A'),
         right = path.join(dir, 'nested-B')
-      for (const folder of [left, right]) fs.mkdirSync(path.join(folder, 'Ödev'), { recursive: true })
-      const A = (op, opts = {}) => manageShare(leftPeer, { pin: rightPin, folder: left, op, ...opts })
-      const B = (op, opts = {}) => manageShare(rightPeer, { pin: leftPin, folder: right, op, ...opts })
+      for (const folder of [left, right])
+        fs.mkdirSync(path.join(folder, 'Ödev'), { recursive: true })
+      const A = (op, opts = {}) =>
+        manageShare(leftPeer, { pin: rightPin, folder: left, op, ...opts })
+      const B = (op, opts = {}) =>
+        manageShare(rightPeer, { pin: leftPin, folder: right, op, ...opts })
       const sync = async (fn, opts) => {
         await fn('preview', opts)
         return fn('apply', opts)
@@ -282,16 +291,22 @@ test('live socket features', async (t) => {
       leftPeer.call(rightPin, 'input', { id: randomUUID(), op: 'tap', at: Date.now() }),
       /DENIED|UNAVAILABLE/,
     )
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
       const id = randomUUID()
       const result = await leftPeer.call(rightPin, 'input', { id, op: 'request', at: Date.now() })
       assert.equal(result.status, 'pending')
+      assert.equal(result.textOnly, process.platform === 'darwin')
       await assert.rejects(
         leftPeer.call(rightPin, 'input', { id, op: 'request', at: Date.now() }),
         /CONFLICT/,
       )
       await assert.rejects(
-        leftPeer.call(rightPin, 'input', { id: randomUUID(), session: id, op: 'tap', at: Date.now() }),
+        leftPeer.call(rightPin, 'input', {
+          id: randomUUID(),
+          session: id,
+          op: 'tap',
+          at: Date.now(),
+        }),
         /DENIED/,
       )
       rightPeer.permissions(leftPin, ['file'])

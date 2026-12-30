@@ -48,6 +48,17 @@ if (win) {
   ])
   copy('crates/platform/Presentation.exe')
   copy('scripts/Bridge.cmd', 'Bridge.cmd')
+} else if (process.platform === 'darwin') {
+  run('xcrun', [
+    'swiftc',
+    '-swift-version',
+    '5',
+    '-O',
+    'crates/platform/TextEditSession.swift',
+    '-o',
+    'crates/platform/TextEditSession',
+  ])
+  copy('crates/platform/TextEditSession')
 }
 for (const folder of [
   'crates/core',
@@ -85,7 +96,9 @@ await build({
 const dns = path.join(out, 'crates/transport/discovery.mjs')
 fs.writeFileSync(dns, fs.readFileSync(dns, 'utf8').replace("from 'dns-packet'", "from './dns.cjs'"))
 let notices = '# Bridge · npm\n\n'
-for (const [name, info] of Object.entries(JSON.parse(fs.readFileSync('package-lock.json')).packages)) {
+for (const [name, info] of Object.entries(
+  JSON.parse(fs.readFileSync('package-lock.json')).packages,
+)) {
   if (!name) continue
   notices +=
     '## ' +

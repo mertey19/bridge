@@ -1,0 +1,113 @@
+== 11-release-tests ==
+✔ B11-01 receive only: restore a missing local file after approval (1756.2652ms)
+✔ B11-02 restore old local version after reselecting the folder (1610.924ms)
+✔ B11-03 receiver keeps denial final, a new offer needs fresh approval (1519.7238ms)
+✔ B11-04 refuse damaged PNG before publication, even with the right digest (1602.7033ms)
+✔ B11-05 changing address requires the original peer, preserves grants and never re-adds a forgotten peer (2847.2929ms)
+✔ B11-06 a failed paste retains bytes, a successful paste consumes only once and restart expires actions (1957.7219ms)
+✔ B11-06 links retain query and fragment on retry, open once, and respect revocation (1589.9347ms)
+✔ B11-07 three more syncs do not copy conflicts or overwrite the common digest (1837.8971ms)
+✔ F08 a mobile folder proposal needs two permissions, review and an unchanged two-way share (1543.9695ms)
+✔ B11-01 review missing files by direction and invalidate a failed plan (2445.39ms)
+✔ React desktop · pairing, PDF batch, search, link rejection, stale monitor, revocation (18632.3048ms)
+ℹ Turkish and English, keyboard, long names, reduced motion, 320/375/812/960 px, Chromium DPR 1.5.
+✔ Bonjour announcement contains only discovery metadata (3.0729ms)
+  ✔ automatic acceptance is per peer, inbox and file permission (111.8544ms)
+  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (111.0034ms)
+  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (89.7812ms)
+  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (34.188ms)
+  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (241.1203ms)
+  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (291.3304ms)
+  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (253.0723ms)
+  ✔ folder blocks reject traversal, absolute paths, aliases, device names and junctions (115.2188ms)
+  ✔ unauthorized and expired commands, no desktop input generated (96.7761ms)
+  ✔ space limit, changed source, pause and resume (35.2462ms)
+  ✔ oversized and invalid operations rejected (15.0805ms)
+✔ live socket features (2932.6937ms)
+✔ version mismatch, null, malformed JSON and shared protocol fixture (1.9998ms)
+✔ Windows device names, alternate streams, path traversal and bidi (1.8762ms)
+✔ URL retains queries and fragments, blocks non-web schemes and credentials (0.7789ms)
+✔ normalization collision, junction and migration persistence (47.7827ms)
+✔ Apple app and share extension · Turkish and English resources match (11.7193ms)
+ℹ 147 matching translation keys. Resource check only.
+✔ Windows setup payload and loopback launch (1480.4012ms)
+✔ independent peers · TLS 1.3 · offline loopback (25173.2673ms)
+ℹ {"v":1,"at":1798641368240,"cpu":13.099357390014832,"ram":13945860096,"ramTotal":16989728768,"disk":477684707328,"diskTotal":480379211776,"gpu":7,"gpuStatus":"available","gpuAt":1798641368535,"gpuSource":"Windows GPUEngine · busiest engine (%)","temperature":null,"source":"os.cpus (500 ms), os.freemem, fs.statfs","unit":"%, bytes"}
+ℹ Masaüstü → Ölçü 📑.pdf 581 B sha256 290a624bdd8af23c80172db786fb10c3a8c235208986dd7239c3c40ad148b187
+ℹ Tablet → Dönüş.pdf 581 B sha256 0e7d8691b143b9f3c01e2e14a4bd892fa1f6e4119aeffb0f74f70ad6bc6e8054
+ℹ Masaüstü → Ölçü 📑 (1).pdf 587 B sha256 1d0aff0290fb646059626467217130de2224ddd11447d0f114a2f21832788c9a
+ℹ Tablet → boş.txt 0 B sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ℹ {"sourceHash":"dd297946cb887dcef72840877854a205412a106d784a61cad78488e326901361","receiverHash":"dd297946cb887dcef72840877854a205412a106d784a61cad78488e326901361","blockBytes":4194304,"senderPeakRSS":157130752,"firstReceiverPeakRSS":111702016,"restartedReceiverPeakRSS":160845824}
+ℹ resume 536870912+536870912=1073741824 B, 16175 ms incl. crash/restart, SHA256 dd297946cb887dcef72840877854a205412a106d784a61cad78488e326901361
+ℹ Revoked peer denied, previous PDF unchanged
+✔ B11-02 restart after moved preserves both files exactly once (614.9202ms)
+✔ B11-02 restart after linked preserves both files exactly once (538.2791ms)
+✔ B11-02 restart after beforeCommit preserves both files exactly once (836.9407ms)
+✔ upgrade interruption and ENOSPC roll back without widening any grant (339.8917ms)
+✔ B11-04 independent byte and pixel ceilings and a real PNG (13.1529ms)
+✔ 001.sql fixture keeps legacy undo, permissions and partial transfer during upgrade (94.4217ms)
+✔ 1.0 ↔ 1.1 mixed peers, WAL snapshot, pending bytes, undo and two restarts (5306.5748ms)
+✔ trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut (1178.0566ms)
+ℹ tests 39
+ℹ pass 39
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 11-zip-final ==
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit (19416.6088ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 11-slides ==
+Foreground confirmed: PowerPoint
+PowerPoint over TLS: action=start slide=1 black=False replayRejected=True error=
+Foreground confirmed: slide show
+Foreground confirmed: before next
+PowerPoint over TLS: action=next slide=2 black=False replayRejected=True error=
+Foreground confirmed: before previous
+PowerPoint over TLS: action=previous slide=1 black=False replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=True replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=False replayRejected=True error=
+Foreground confirmed: test editor
+PowerPoint over TLS: action=next slide= black= replayRejected= error=FOCUS
+Foreground confirmed: exit
+Foreground confirmed: before exit
+PowerPoint over TLS: action=exit slide= black= replayRejected=True error=
+Verified actual slide indexes 1 to 2 to 1, focus rejection, exit.
+== 11-media ==
+✔ Windows media session over TLS · pause, replay rejection and resume (6226.4348ms)
+ℹ A real isolated Chromium session paused once and resumed. System volume read only.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 11-input-after ==
+✔ Windows control helper · local approval, heartbeat loss, stale session and revocation (6585.7499ms)
+  ✔ automatic acceptance is per peer, inbox and file permission (102.7688ms)
+  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (116.107ms)
+  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (82.4251ms)
+  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (36.2455ms)
+  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (244.0705ms)
+  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (294.0746ms)
+  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (250.2924ms)
+  ✔ folder blocks reject traversal, absolute paths, aliases, device names and junctions (147.5219ms)
+  ✔ unauthorized and expired commands, no desktop input generated (115.2803ms)
+  ✔ space limit, changed source, pause and resume (42.5754ms)
+  ✔ oversized and invalid operations rejected (16.4458ms)
+✔ live socket features (3179.8513ms)
+ℹ tests 13
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 11-clipboard-memory ==
+Pass: WinForms DataObject UnicodeText, bitmap dimensions, opaque pixel, original PNG bytes. No OS clipboard access.
+== 11-final ==
+test tests::reads_shared_offer_fixture ... ok
+test tests::rejects_unbounded_operations ... ok

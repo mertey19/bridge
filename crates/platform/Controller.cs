@@ -53,6 +53,7 @@ class ControlSessionWindow : Form
     }
     bool isDragging = false;
     IntPtr dragWindow = IntPtr.Zero;
+    IntPtr approvedWindow = IntPtr.Zero;
     Stopwatch timeSinceHeartbeat = Stopwatch.StartNew();
     Timer heartbeatTimer = new Timer { Interval = 200 };
     static bool IsNotepadWindow(IntPtr handle)
@@ -110,11 +111,13 @@ class ControlSessionWindow : Form
             return;
         }
         IntPtr target = GetForegroundWindow();
-        if (!IsNotepadWindow(target) || (isDragging && target != dragWindow))
+        if (!IsNotepadWindow(target) || (approvedWindow != IntPtr.Zero && approvedWindow != target)
+            || (isDragging && target != dragWindow))
         {
             ReleaseMouseButton();
             throw new InvalidOperationException();
         }
+        approvedWindow = target;
         if (fields[0] == "text")
         {
             string text = Encoding.UTF8.GetString(Convert.FromBase64String(fields[1]));
@@ -197,8 +200,11 @@ class ControlSessionWindow : Form
         SystemEvents.SessionSwitch += OnSessionSwitch;
         heartbeatTimer.Tick += (s, ev) =>
         {
-            if (isDragging && GetForegroundWindow() != dragWindow)
-                ReleaseMouseButton();
+            if (approvedWindow != IntPtr.Zero && GetForegroundWindow() != approvedWindow)
+            {
+                Close();
+                return;
+            }
             if (timeSinceHeartbeat.ElapsedMilliseconds > 3200)
                 Close();
         };
@@ -223,6 +229,8 @@ class ControlSessionWindow : Form
             {
                 ReleaseMouseButton();
                 Console.WriteLine("denied");
+                Close();
+                return;
             }
         }
     }
@@ -236,7 +244,7 @@ class ControlSessionWindow : Form
             MaximizeBox = false, MinimizeBox = false, Padding = new Padding(10),
             BackColor = Color.FromArgb(16, 30, 64)
         };
-        var stop = new Button { Text = "Kontrolü durdur · Ctrl+Alt+F12", Dock = DockStyle.Fill,
+        var stop = new Button { Text = "Stop control · Ctrl+Alt+F12", Dock = DockStyle.Fill,
             BackColor = Color.FromArgb(180, 34, 58), ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
         stop.FlatAppearance.BorderSize = 0;

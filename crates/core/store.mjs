@@ -1,3 +1,5 @@
+import { validateClipboard } from './clipboard.mjs'
+import { prepareUpgrade, reconcileRecovery } from './recovery.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,6 +17,37 @@ import {
 } from './guard.mjs'
 export const finalStates = ['done', 'denied', 'cancelled']
 export class TransferStore {
+  contentState = new Map()
+  consuming = new Set()
+  async consume(id, action, perform) {
+    const transfer = this.job(id, null, 'in')
+    this.peer(transfer.pin, transfer.kind)
+    check(['copy', 'openLink', 'discard', 'save'].includes(action))
+    check(!this.consuming.has(id), 'BUSY')
+    check(
+      transfer.kind !== 'file' &&
+        transfer.status === 'done' &&
+        transfer.file &&
+        fs.existsSync(transfer.file),
+      'UNAVAILABLE',
+    )
+    this.consuming.add(id)
+    try {
+      validateLocalPath(transfer.file)
+      check((await hashFile(transfer.file)) === transfer.sha, 'INTEGRITY')
+      this.peer(transfer.pin, transfer.kind)
+      check(this.job(id).file === transfer.file, 'DENIED')
+      await perform(transfer)
+      this.clearPrivate(transfer)
+      const content = { copy: 'copied', save: 'saved', discard: 'declined', openLink: 'used' }[
+        action
+      ]
+      this.contentState.set(id, content)
+      return { content }
+    } finally {
+      this.consuming.delete(id)
+    }
+  }
   constructor(dir) {
     this.dir = dir
     this.inbox = path.join(dir, 'Inbox')
@@ -28,6 +61,9 @@ export class TransferStore {
     const version = this.one('pragma user_version').user_version
     check(version <= 1, 'VERSION')
     if (!version) this.db.exec(fs.readFileSync(new URL('001.sql', import.meta.url), 'utf8'))
+    if (version) prepareUpgrade(this)
+    else this.setting('profile:1.1', '1')
+    reconcileRecovery(this)
     this.run("UPDATE jobs SET status='queued' WHERE dir='out' AND status IN ('sending','waiting')")
     this.run("UPDATE jobs SET status='receiving' WHERE status='verifying'")
     for (const transfer of this.all("SELECT * FROM jobs WHERE status='publishing'")) {
@@ -89,7 +125,8 @@ export class TransferStore {
   insert(pin, proposal, dir, file, status) {
     this.peer(pin, proposal.kind)
     check(
-      this.one("SELECT count(*) n FROM jobs WHERE status NOT IN ('done','denied','cancelled')").n < 128,
+      this.one("SELECT count(*) n FROM jobs WHERE status NOT IN ('done','denied','cancelled')").n <
+        128,
       'BUSY',
     )
     this.run(
@@ -114,10 +151,11 @@ export class TransferStore {
       size: fs.statSync(validateLocalPath(file)).size,
       sha: await hashFile(file),
     })
+    if (kind === 'clipboard') validateClipboard(file, name)
     this.insert(pin, proposal, 'out', file, 'queued')
     return proposal.id
   }
-  incoming(pin, data) {
+  incoming(pin, data, allowAuto = true) {
     const proposal = validateOffer(data)
     this.peer(pin, proposal.kind)
     const old = this.one('SELECT * FROM jobs WHERE id=?', proposal.id)
@@ -133,7 +171,7 @@ export class TransferStore {
       )
     } else {
       this.insert(pin, proposal, 'in', null, 'pending')
-      if (proposal.kind === 'file' && this.setting('auto:' + pin) === this.inbox)
+      if (allowAuto && proposal.kind === 'file' && this.setting('auto:' + pin) === this.inbox)
         this.change(proposal.id, 'accept')
     }
     return this.job(proposal.id)
@@ -160,7 +198,8 @@ export class TransferStore {
     check(!finalStates.includes(transfer.status), 'CONFLICT')
     if (['denied', 'cancelled'].includes(action)) {
       this.mark(id, action)
-      if (transfer.dir === 'in' && fs.existsSync(this.part(transfer))) fs.unlinkSync(this.part(transfer))
+      if (transfer.dir === 'in' && fs.existsSync(this.part(transfer)))
+        fs.unlinkSync(this.part(transfer))
       this.clearPrivate(transfer)
       return
     }
@@ -215,8 +254,7 @@ export class TransferStore {
           throw Error('INTEGRITY')
         }
         if (transfer.kind === 'link') parseWebLink(fs.readFileSync(file, 'utf8'))
-        if (transfer.kind === 'clipboard' && /\.png$/i.test(transfer.name))
-          check(fs.readFileSync(file).subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+        if (transfer.kind === 'clipboard') validateClipboard(file, transfer.name)
         const target =
           transfer.kind === 'file'
             ? availablePath(this.inbox, transfer.name)

@@ -1,48 +1,65 @@
-# Bridge v1
+# Bridge protocol v1
 
-[Protokol sabitleri](../protocol/v1.json) ve [ortak dosya örneği](../protocol/offer.json) makine tarafından okunabilir. Ağ kodu crates/transport içinde, Swift eşleniği BridgeKit içindedir. Masaüstü uygulaması aynı Node ağ hizmetini kullanır. Rust kabuğu uygulama komutlarını ayrı bir loopback oturumu üzerinden bu hizmete iletir.
+[Wire constants](../protocol/v1.json) · [Shared Unicode fixture](../protocol/offer.json) · [Desktop transport](../crates/transport) · [BridgeKit](../apps/apple/BridgeKit)
 
-## Taşıma
+The browser and Tauri clients use the same Node.js service. The Rust shell sends local commands over a separate authenticated loopback connection.
 
-Seçilen IPv4 arabiriminde 47361/TCP varsayılandır. Tüm yerel istekler karşılıklı sertifika sunumlu TLS 1.3 içinde POST /v1/ altındadır. Denetim gövdesi en fazla 16 KiB UTF-8 JSON ve v=1 gerektirir. Temel parça 262.144 bayt. Masaüstleri offer yanıtında anlaşırsa chunk yüklemesinde 4.194.304 bayta kadar veri taşıyabilir. Eski ve mobil istemciler temel boyutu kullanır. Dosya üst sınırı 16 GiB. Bir eşin kimliğini doğrulanmış TLS soketi belirler. İşlem kimliği UUID v4, zaman Unix milisaniyesi, özet küçük harfli SHA-256 hex. Genel bir WebSocket oturumu yoktur. Kısa HTTPS isteklerinde aktarım id, girişte ayrıca session kullanılır. Bellekteki son görülme zamanı 10,5 saniye geçince masaüstü çevrimdışı gösterir.
+## Native transport
 
-| Yol | Talep ve sonuç |
+Native peers use TLS 1.3 with client and server certificates, by default on TCP port 47361 on the selected IPv4 interface. Authorization uses the identity on the socket. Control messages are UTF-8 JSON with `v=1`, limited to 16 KiB. Operations use POST under `/v1/`. Job IDs are UUID v4 strings, times are Unix milliseconds and digests are lowercase hexadecimal SHA-256.
+
+The base block is 262,144 bytes. A receiver advertising batch support in the offer response allows up to 4,194,304 bytes per upload request. The maximum file size is 16 GiB. Jobs span short requests and store the acknowledged offset. Input sessions carry their own token. A desktop considers a peer offline after 10.5 seconds without a fresh observation.
+
+| Path | Request and response |
 | --- | --- |
-| pair | Davetin pin değeriyle TLS doğrulandıktan sonra v, token, name ve dinleyen masaüstleri için port. Sunucuda onay gerekir. |
-| hello | Ad, izin listesi, parça sınırı ve paylaşan tarafta değişim belirteci folderChange. |
-| offer | İşlem id, dosya name, kind, size ve sha. Durum ve kalıcı offset döner. Aynı işin aynı özetle tekrar sunumu yeni dosya oluşturmaz. |
-| chunk/{id}/{offset} | Ham ikili gövde. Alıcı kayıtlı konum dışındaki veriyi reddeder. Boş dosya için sıfır baytlık tek parça gönderilir. |
-| cancel/{id}, decline/{id} | Devam eden işten vazgeçme veya telefonun geri çevirmesi. |
-| poll | Telefon bağlantısı üzerinden o eşin bekleyen önerilerini döndürür. |
-| read/{id} | Telefon JSON offset ile ikili parçayı çeker. |
-| receipt/{id} | Alıcı kaydı tamamladıktan sonra size ve sha bildirir. Karşı uç kendi kaydını doğru bildirmekle yükümlüdür. |
-| manifest, block | Yetkili eşitleme dizinindeki dosyaların SHA-256 listesi ve paylaşım sürümü share ile göreli yoldan blok okuma. En çok 256 dosya, 16 yol bileşeni ve yol başına 512 UTF-8 bayt. Önizleme ve onay arasında liste tekrar okunur. |
-| media, presentation | İşlem id, at, op. Tanımlanmış oynatıcı veya sunum eylemi. Medya komutlarında isteğe bağlı player değeri önceki yanıttaki hedefi belirtir. Sunum yanıtı name, slide, running ve black alanlarını verebilir. Bilinmeyen konum null kalır. |
-| input | request işlem id değeri onaydan sonra session olur. Her istekte yeni id, at, op ve gerekiyorsa x, y veya text gönderilir. |
-| monitor | İzinli istemciye örnekleme zamanı, kaynaklar, CPU, RAM, disk ve varsa Windows GPU motoru. Eksik ölçüm null. |
+| `pair` | Verify the invitation pin, then send `token`, `name` and a listening `port` where available. Local approval is required. |
+| `hello` | Name, permissions, chunk limit and an optional `folderChange` token. The optional `clipboard` capability describes limits. |
+| `offer` | Send `id`, `name`, `kind`, `size` and `sha`. Receive the status and durable `offset`. Repeating an identical offer resumes the existing job. |
+| `folderOffer` | Add `share` and `relative` to the offer. The receiver requires two-way sharing, Files and Folders. Every proposal requires review. |
+| `chunk/{id}/{offset}` | Raw bytes. Reject unexpected offsets. Send a single empty block for a zero-length file. |
+| `cancel/{id}`, `decline/{id}` | Cancel an active job or decline an offer on the phone. |
+| `poll` | List pending offers for the authenticated mobile peer. |
+| `read/{id}` | Request a binary block using a JSON offset. |
+| `receipt/{id}` | The receiver reports `size` and `sha` after saving. The sender depends on an accurate report. |
+| `manifest`, `block` | List authorized paths and digests, then read blocks by `share` and relative path. Limits are 256 files, 16 components and 512 UTF-8 bytes per path. |
+| `media`, `presentation` | Send `id`, `at` and `op`. Optional `player` binds a command to a known target. Presentation results may include `name`, `slide`, `running` and `black`. Unknown positions remain null. |
+| `input` | The approved request ID becomes the session. Each command has a fresh `id`, `at`, `op` and optional coordinates or text. Targets returning `textOnly` accept insertion, heartbeat and stop. |
+| `monitor` | Return sample time, sources, CPU, RAM, disk and Windows GPU engine data if available. Missing values are null. |
+
+## Offer lifecycle
 
 ```json
-{"v":1,"id":"ae4185cd-7098-4965-ad35-b2566a9f2ef2","kind":"file","name":"Ölçü 📑.pdf","size":0,"sha":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+{"v":1,"id":"ae4185cd-7098-4965-ad35-b2566a9f2ef2","kind":"file","name":"Lab report.pdf","size":0,"sha":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
 ```
 
-Önce pending, yerel kabulden sonra receiving, son parçayla verifying ve publishing, son olarak done görülür. Kaydı tamamlanmadan teslim onayı yoktur. Kullanıcı duraklatırsa paused, reddederse denied, iptalde cancelled görülür. Aynı id farklı içerikle tekrar kullanılamaz. Etkileşim komutlarının saat sapması 3 saniyeyi aşamaz. Yinelenen id için kısa süreli ret önbelleği bulunur. Otomatik tekrar yalnızca aktarım isteklerinde kullanılır.
+An offer starts as `pending`. Acceptance moves it to `receiving`. Finalization goes through `verifying` and `publishing` before `done`. The receiver can pause, decline or cancel. Reusing the same ID for different content is invalid. Interactive commands have a three-second clock tolerance and a short-lived replay cache. They are never automatically replayed.
 
-## Hatalar
+- A timeout or a lost receipt retains the original ID, destination and digest. Repeat `offer` to obtain the saved offset. A confirmed `denied` or `cancelled` result is terminal. Explicit **Send again** creates a new ID. The iOS app and extension exclude `.ready`, `.bridge-job` and `.bridge-lock` from payloads.
+- A legacy peer without clipboard capabilities is subject to the 20 MiB and 36 million pixel ceilings. Delivery and local clipboard access are separate. Reviewing a link leaves the content available. Opening requires current source access.
+- A Bonjour result for `_bridge-local._tcp` is a candidate. Verify the stored fingerprint and authenticated `hello` before changing an endpoint. Late replies from an invalidated pairing cannot restore access.
 
-| Kod | Anlamı |
+## Folder compatibility
+
+A current manifest includes `complete`, `count` and `digest`. The digest covers the UTF-8 serialization produced by `JSON.stringify` on the ordered files array with fields `name`, `size`, `sha`. Check completeness, count and digest. Legacy peers may omit all three fields. An incomplete response can never authorize deletion. `canPropose` advertises folder offers.
+
+Preview approval is single-use. Recheck the share, file identities, paths and current contents before applying. An incoming proposal goes to Inbox. Copying into the share requires a second confirmation and the same active share. A separately preserved conflict copy does not establish a common original. Local restoration works independently of network permissions.
+
+## Errors
+
+| Code | Meaning |
 | --- | --- |
-| VERSION | Desteklenmeyen sürüm veya yol |
-| IDENTITY | Eşin sertifikası doğrulanamadı |
-| INVITE, EXPIRED | Geçersiz, kullanılmış veya süresi geçmiş davet ya da işlem |
-| DENIED | Eş, yetki, oturum veya onay geçersiz |
-| INVALID, TOO_LARGE | Geçersiz mesaj ya da boyut |
-| BUSY | Eşzamanlılık veya kuyruk sınırı |
-| INTEGRITY, OFFSET | Boyut, özet veya devam konumu uyuşmazlığı |
-| SPACE | Yazma alanı yetersiz |
-| CANCELLED, CONFLICT | İptal veya güncel durum uyuşmazlığı |
-| FOCUS | Sunum ön planda değil |
-| NO_TARGET | Denetlenebilir sunum veya oynatıcı yok |
-| UNSUPPORTED | Hedef bu eylemi desteklemiyor |
-| OFFLINE, UNAVAILABLE | Bağlantı ya da platform işlevi kullanılamıyor |
+| VERSION | Unsupported route or version |
+| IDENTITY | Certificate identity check failed |
+| INVITE, EXPIRED | Invalid, used or expired invitation or operation |
+| DENIED | Unapproved peer, operation, session or grant |
+| INVALID, TOO_LARGE | Invalid message or size |
+| BUSY | Concurrency or queue limit reached |
+| INTEGRITY, OFFSET | Size, digest or resume position mismatch |
+| SPACE | Insufficient storage |
+| CANCELLED, CONFLICT | Cancellation or stale state |
+| FOCUS | Slide show lost focus |
+| NO_TARGET | No suitable presentation or player |
+| UNSUPPORTED | Action unavailable on this target |
+| OFFLINE, UNAVAILABLE | Connection or platform service unavailable |
 
-Ayrıntılı hatada gövde örneği `{"v":1,"error":"DENIED"}`. HTTP durum kodu tek başına teslim kanıtı değildir. Safari ve Kestirmeler uçları 47362 portunda ayrı kimlik doğrulaması kullanır. [Kurulum adımları](APPLE.md) bu kapsamı tanımlar.
+A structured error can be `{"v":1,"error":"DENIED"}`. Check the job status and receipt before reporting delivery. [Safari and Shortcuts](APPLE.md) use separate authentication on port 47362.

@@ -1,33 +1,64 @@
-# Apple hedefleri ve yardımcı bağlantılar
+# Bridge on iPhone and iPad
 
-## Xcode
+**Verification status** · The SwiftUI app, BridgeKit and the Share extension need a Mac build and device tests. The current Windows checks cover resources and desktop protocol behavior. The instructions below describe the expected flow.
 
-Bu Windows ortamında Swift ve Xcode yoktu. SwiftUI, Paylaş uzantısı, XcodeGen yapılandırması ve BridgeKit kaynakları derleme bekliyor. Simülatör ve gerçek cihaz kanıtı henüz yok. Hedef iOS ve iPadOS 17+. Mac üzerinde Xcode, XcodeGen ve ilk Swift Package Manager çözümlemesi gerekir.
+## Generate the project and run tests
+
+Use Xcode, XcodeGen, Python 3 and an installed iPhone simulator for iOS 17 or later. Swift Package Manager needs access to swift-certificates, swift-asn1 and swift-crypto for the first resolution. Review the resolved versions.
+
+```bash
+bash scripts/apple.sh
+```
+
+The script generates an isolated project from the sample signing override, checks bundle IDs and shared groups, then generates the working project. A clean checkout uses `project.yml` with no signing file. Existing local settings are applied last through `project-signed.yml`. The Bridge scheme builds the app, embedded extension, package and test bundle. The script runs `xcodebuild test` and checks the test names, count and outcomes in the resulting `.xcresult`. It requires an Xcode version that includes `xcresulttool get test-results tests`.
+
+For a device build, preserve your local settings and use your own team and unique prefix.
 
 ```bash
 cd apps/apple
-cp Signing.example.yml Signing.yml
-# Signing.yml içinde kendi DEVELOPMENT_TEAM ve BRIDGE_PREFIX değerlerini ayarla
-xcodegen generate
+test -e Signing.yml || cp Signing.example.yml Signing.yml
+# Edit DEVELOPMENT_TEAM and BRIDGE_PREFIX in the local Signing.yml.
+xcodegen generate --spec project-signed.yml
 xcodebuild -list -project Bridge.xcodeproj
-xcodebuild -project Bridge.xcodeproj -scheme Bridge -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
-xcrun simctl list devices available
-# Kurulu simülatörün kimliğine göre değiştir
-xcodebuild -project Bridge.xcodeproj -scheme Bridge -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" test
 open Bridge.xcodeproj
 ```
 
-İki hedefin Signing & Capabilities alanlarında aynı takım ve group.<BRIDGE_PREFIX> App Group değerini seç. Ana uygulama <BRIDGE_PREFIX>, uzantı <BRIDGE_PREFIX>.share kimliğini kullanır. Gerçek ayarları kaynak denetimine dahil etme. Scheme Bridge ve test hedefi BridgeTests. Bağımlılıklar swift-certificates, swift-asn1 ve swift-crypto. Çözümleme sonrası Package.resolved kaydını denetle.
+Check **Signing & Capabilities** in both targets. Keep real team identifiers, profiles and signing files out of source control.
 
-Ana uygulamayı ön planda aç. Masaüstü 127.0.0.1 yerine özel ağ adresinden başlatılmış olmalı. Cihazlar sekmesinde QR tara veya daveti yapıştır. İlk bağlantıda yerel ağ erişimi isteğini incele. Kamera izni QR, fotoğraf ve tarama için gereklidir. Kamera reddedilirse elle eşleştirme ve fotoğraf seçici kullanılabilir. İzinleri Ayarlar → Gizlilik ve Güvenlik bölümünden kontrol et. Bonjour servis kaydı _bridge-local._tcp. Ana uygulama tarafında QR ve elle bağlantı bulunur. Apple Bonjour tarayıcısı tamamlanmadı.
+| Setting | Expected value |
+| --- | --- |
+| App | `$(BRIDGE_PREFIX)` |
+| Share extension | `$(BRIDGE_PREFIX).share` |
+| Tests | `$(BRIDGE_PREFIX).tests` |
+| Shared App Group | `group.$(BRIDGE_PREFIX)` |
+| Shared Keychain group | `$(AppIdentifierPrefix)$(BRIDGE_PREFIX).shared` |
 
-İki hedef için Keychain Sharing altında aynı $(AppIdentifierPrefix)$(BRIDGE_PREFIX).shared erişim grubunu yapılandır. Ana uygulamada ilk eşleştirmeyi ve yerel ağ iznini tamamla. Uzantı önceden verilmiş izne ve ortak kimliğe dayanır.
+## Pair and reconnect
 
-Fotoğraflar veya Dosyalar → Paylaş → Daha Fazla → BridgeShare. Paylaşım dosya veya pano sırasına alınır. Son hedefi kontrol edip Gönder düğmesine bas. Uzantı 16 saniyede işlemi tamamlayamazsa ana uygulamada aynı kuyruk kaydını yeniden gönder. Masaüstünde Pano iznini aç, isteği kabul et ve Panoya kopyala düğmesine bas. Bu akış otomatik pano yazmaz. Büyük görselleri ve çok sayfalı taramaları fiziksel cihazda bellek sınırlarıyla dene. Özgün fotoğraf konum bilgisi içerebilir. Dönüştürme ve metadata temizliği cihaz üzerinde doğrulanmadı. Arka planda teslim garantisi yok.
+Start the desktop on its private IPv4 address. Open the main app, allow Local Network access and scan the invitation under **Devices** or paste it manually. Check the fingerprint on both ends. Camera access is used for QR codes, photos and scans. If denied, try manual pairing and the system photo picker. Review permissions under **Settings → Privacy & Security**.
 
-## Web ve Kestirmeler
+The extension uses the shared identity and previously granted access. Bonjour looks for `_bridge-local._tcp`. After a network change, use **Retry now**. If multicast is blocked, select the existing device, scan or paste a fresh invitation and choose **Update connection**. Review and approve the request on the desktop. Check that the device and grants are preserved. A different identity must be rejected.
 
-Bu yardımcı yollar yerel istemcilerden bağımsızdır. Kullanıcının yönettiği DNS’teki bir ad özel IPv4 adresine çözülmeli. O ad için zinciri geçerli, cihazın zaten güvendiği, süresi dolmamış bir TLS sertifikası ve karşılık gelen anahtar gerekir. Güvenlik uyarısı çıkarsa dur. Özel IP’ye kendinden imzalı sertifika vermek yeterli değildir. Güven sağlanamıyorsa yerel uygulamayı veya ikinci masaüstünü kullan. Örnekteki yollar ve adlar yer tutucudur.
+## Share a photo and receive a PDF
+
+1. On Windows enable **Devices → Permissions → Clipboard** for the phone. Leave it off for the initial rejection test.
+2. In Photos or Files choose **Share → More → BridgeShare**. Choose the file or clipboard queue, verify the last destination and tap **Send**. If the extension cannot finish in its 16-second window, open Bridge and resume the same job on the original target.
+3. Accept on Windows and choose **Copy to clipboard**. Check the copy result before pasting into a temporary Paint or Word document. Compare orientation, transparency, dimensions and readable text. Test a portrait HEIC, a transparent PNG and an oversized image. Try resize, send original and cancel separately. Original files may contain location metadata.
+4. Return a test PDF to the phone while Bridge is open. Accept, open in a separate reader and compare the digests at both ends.
+
+After a confirmed decline or cancellation, **Send again** creates a new offer. A disconnect or timeout keeps the same ID. Interrupt a transfer after 256 KiB, then separately lose the final acknowledgement. Expect one output and one digest in each case. XCTest uses controlled transport responses to exercise the upload code. Actual memory pressure, network changes, suspension and extension lifetime still require a physical device.
+
+## Folders
+
+Enable **Folders** on the desktop and save a source directory. On the phone open **Send → Import from folder**. Choose a destination and review the preview on entry and on returning to the foreground. Before approval, existing files must remain unchanged. Different content with the same name should receive a separate filename.
+
+The app stores a security-scoped bookmark, coordinates file access with NSFileCoordinator and releases access after use. Removing access must invalidate the bookmark. For an outgoing proposal, enable both **Files** and **Folders** and select **Two-way** on the computer. Approve each mobile file separately. On Windows, **Accept** delivers to Inbox and **Copy to folder** requires the original active share. Older endpoints offer receive-only import.
+
+**Check for changes in the background** starts disabled. If enabled, iOS may schedule a short request for a change token. Refresh the preview in the foreground before copying. Delivery and scheduling have no background guarantee.
+
+## Web sharing and Shortcuts
+
+These optional endpoints require a DNS name resolving to your private address and an unexpired certificate chain already trusted by the receiving device. Stop on any browser certificate warning. Use native pairing if you cannot establish trust. The example uses placeholders.
 
 ```powershell
 $env:BRIDGE_WEB_HOST='bridge.example.org'
@@ -37,43 +68,31 @@ $env:BRIDGE_WEB_TRUSTED='yes'
 npm.cmd start -- 192.168.1.25
 ```
 
-BRIDGE_WEB_TRUSTED yalnızca kullanıcı güveni kurduğunda kullanılmalıdır. Sunucu sertifika adını ve tarihlerini denetler. Safari’nin güven deposunu uzaktan doğrulayamaz. Safari’de `https://bridge.example.org:47362/` adresini aç. Sertifika uyarısı olmamalı. Ayarlar → Web ile üretilen tek kullanımlık kodu gir. Bir dosya gönder. Geri yönde masaüstündeki teslim edilmiş dosyanın Web düğmesi yalnızca o dosyanın indirilmesi için kod üretir. Gönderim sınırı 32 MiB. İki dakika, tek kullanım ve her defasında tek kapsam geçerlidir.
+Set `BRIDGE_WEB_TRUSTED` only after verifying trust. The server checks dates and the hostname. It cannot inspect Safari’s trust store. Visit `https://bridge.example.org:47362/` and enter the code from **Settings → Web**. For a download, use **Web** on the delivered item. Grants are single-use, scoped to one action and valid for two minutes. The web upload limit is 32 MiB.
 
-### Kestirmeler eylem sırası
-
-1. Yeni kestirme aç. Ayrıntılar bölümünde Paylaşım Sayfasında Göster seçeneğini aç. Görüntüler, dosyalar, metin ve URL girdilerini seç.
-2. Listeden Öğe Al ile ilk girdiyi seç. Türü Al ile kontrol et. Metin veya URL için Girdiden Metin Al, ardından Adı Ayarla ile Bridge.txt olarak adlandır. Fotoğraflarda Görüntüyü Dönüştür ile JPEG oluştur. Dosya girdisini olduğu gibi tut. Sonucu İçerik değişkenine ata.
-3. Masaüstünde Ayarlar → Kestirme ile kod üret. Kestirmede Girdi İste eylemiyle metin olarak bu kısa ömürlü kodu al. Kodu URL’ye, kalıcı metin eylemine veya günlüğe ekleme.
-4. URL eylemine `https://bridge.example.org:47362/upload` yaz. URL’nin İçeriğini Al eyleminde yöntemi POST, istek gövdesini Dosya, dosyayı İçerik seç. Authorization başlığında Bearer sözcüğünden sonra boşluk ve kod değişkenini kullan. X-Name başlığını URL kodlanmış dosya adıyla doldur. Content-Type application/octet-stream olsun.
-5. Yanıttan Sözlük Değeri Al ile saved değerini oku. Yalnızca true ise Kaydedildi göster. Diğer durumlarda kodu ve ağı kontrol et. İptal için Ayarlar → İptal veya yeni kod üret. Bu kod dosya indirme, izleme ve giriş izni vermez.
+1. Create a shortcut and enable **Show in Share Sheet** for images, files, text and URLs.
+2. Take the first item and check its type. Convert text and URLs to a file named `Bridge.txt`, convert images to JPEG or retain the file. Store the result as Content.
+3. Generate a code with **Settings → Shortcut**. Use **Ask for Input** to collect it. Keep the code out of logs, permanent actions and URLs.
+4. In **Get Contents of URL**, use POST, File and the Content variable. Set the headers below with a URL-encoded filename.
+5. Read the `saved` field from the response. Show success only for `true`. Revoke or replace the code to cancel it. A shortcut code grants no download, monitoring or input permission.
 
 ```http
 POST /upload HTTP/1.1
 Host: bridge.example.org:47362
-Authorization: Bearer <tek-kullanimlik-kod>
-X-Name: Deney%206.pdf
+Authorization: Bearer <one-time-code>
+X-Name: Lab%206.pdf
 Content-Type: application/octet-stream
-Content-Length: <bayt-sayisi>
+Content-Length: <byte-count>
 
-<dosya baytlari>
+<file bytes>
 ```
 
-Windows üzerinde geçici bir CA ile HTTPS ağ testi geçti. Kestirmeler uygulamasının gönderdiği gerçek başlıklar ve Safari davranışı henüz sınanmadı.
+A temporary test CA was used on Windows. Safari and the Shortcuts app remain untested.
 
-[Apple yerel ağ izinleri](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) ve [VisionKit belge kamerası](https://developer.apple.com/documentation/visionkit/vndocumentcameraviewcontroller) cihaz testlerinin başvuru noktalarıdır.
+## Device checklist
 
-## Seçilen klasöre alma
-
-Masaüstünde eşin klasör iznini aç, kaynak klasörü seç ve kaydet. iOS’ta Gönder sekmesinde aynı cihazı seçip Klasörden al ekranına gir. Hedef klasörü seç. Ekran açılışında ve ön plana dönüşte önizlemeyi kontrol et. Kabulden önce dosyalar yazılmamalı. Aynı adla farklı içerik varsa mevcut dosya korunmalı ve yeni ad ekranda görünmeli.
-
-Uygulama, [Apple klasör erişimi](https://developer.apple.com/documentation/uikit/providing-access-to-directories) akışındaki erişim kapsamlı URL’yi yer imi olarak saklar. Erişim sırasında NSFileCoordinator kullanır ve işlem sonunda erişimi bırakır. İzni kaldırıp yeniden açınca yeniden seçim istenmelidir. Kapsam masaüstünden mobil klasöre tek yönlü alımdır. Bu akış ve Swift testleri Xcode doğrulaması bekliyor.
-
-## Gönderim ve kumanda denemesi
-
-XcodeGen ile projeyi yeniden üret. Uygulamada ve Paylaş uzantısında Türkçe ve İngilizce metinleri ayrı ayrı kontrol et. iPad’de Gönder sekmesinde geniş alanda cihaz listesini, dar alanda hedef menüsünü dene. Hedef değiştiğinde eski isteklerin kaybolduğunu ve gönderim tamamlanmadan hedefin değiştirilemediğini doğrula.
-
-1. Windows’ta yalnızca sunum izni ver. Tek bir PowerPoint gösterisiyle başlatma, ileri, geri, süre, titreşim ve karartmayı dene. Başka bir pencereye geçince komut reddedilmeli.
-2. Medya iznini ayrıca ver. Oynatıcıyı yenile, desteklenen komutları ve ses düzeyi okumasını kontrol et.
-3. Geçici bir Not Defteri belgesinde giriş isteğini masaüstünden onayla. Tek parmakla hareketi, iki parmakla kaydırmayı ve sağ tıklamayı dene. Uygulamadan ayrıldığında oturumun durduğunu doğrula.
-
-Bu adımlar fiziksel cihazda henüz çalıştırılmadı.
+- Check English and Turkish in the app and extension. Test VoiceOver, split-screen iPad, portrait, landscape, the wide device list and the compact destination menu. Switch devices during polling and check for stale requests.
+- Exercise single and multipage scans, rotation, large images, file providers and storage errors. Verify background checks after revocation.
+- Test PowerPoint navigation, timing, haptics, blackout and focus rejection. Grant Media separately and refresh the player before sending a command.
+- Use only an isolated test session for Notepad. Approve locally, test pointer motion, two-finger scrolling and right-click, then check focus loss, backgrounding, lock and emergency stop.
+- On macOS verify Accessibility permission and the selected TextEdit target with an empty document. Check insertion, selection protection, focus loss, revocation and lock. The helper has no pointer support. Test Keynote start, next, previous and stop separately. Keynote blackout is unavailable.

@@ -1,42 +1,48 @@
-# Güvenlik ve veri yaşam döngüsü
+# Security and data retention
 
-Bu bir alfa sürümüdür. Sadece denetlediğin özel ağ ve test içerikleriyle kullan. Üretim güvenlik incelemesi ve gerçek cihaz testleri tamamlanmadı.
+This preview is intended for private networks and test content. A production security review and physical-device checks are outstanding.
 
-## Kimlik ve bağlantı
+## Identity and transport
 
-Masaüstü her veri dizini için ayrı EC sertifikası üretir. Windows özel anahtarı DPAPI CurrentUser ile mühürler. macOS kaynakları security ve Keychain kullanır. Apple mobil istemcisi anahtar ve sertifikayı iki hedefin paylaştığı Keychain grubuna ekler. Anahtar rotasyonu otomatik değildir. Kimlik dosyası kaybolursa iki cihazda da eski eş kaydını kaldırıp yeniden eşleştir.
+Each desktop profile creates an EC certificate. Windows protects its private key with DPAPI for the current user. The macOS implementation uses Keychain through `security`. The iOS app and extension share a Keychain group. Rotation is manual. If you lose an identity, remove the pairing at both ends and pair again.
 
-Yerel uygulamaların HTTPS uçları TLS 1.3 kullanır. Kendinden imzalı kimlikler için sistem CA zinciri yerine uç sertifikanın SHA-256 özeti doğrulanır. Node tarafında HTTP verisi gönderilmeden önce sunucu parmak izi ve tarih denetlenir. Sunucu TLS istemci sertifikasını ister ve HTTP yetkisini soketteki geçerli sertifika parmak izinden alır. İstemcinin bildirdiği ad yalnızca etikettir. mDNS hiçbir izin vermez. QR 256 bit rastgele davet taşır, yalnızca 120 saniye geçerlidir. İlk geçerli istekte beklemeye alınır ve tekrar kullanılamaz. Ekranda cihazı ve parmak izini karşılaştırmadan onaylama. İptal veya zaman aşımı yeni bir davet gerektirir.
+Native peers use TLS 1.3. Bridge checks the SHA-256 fingerprint of the leaf certificate. The Node client checks the server pin and validity period before sending HTTP data. The server requests a client certificate and authorizes requests using the certificate on the connection. A display name or a discovery announcement conveys no permission.
 
-Varsayılan arabirim 127.0.0.1. Özel IPv4 ve bağlantı yerel adresleri kullanıcının seçimine bağlıdır. IPv6, genel IP ve otomatik port yönlendirme yok. Bonjour etkinse seçilen arabirimden bir kısa kimlik, adres, sürüm ve port yayınlar. Eşlerin tekrar bağlanması kayıtlı IP adresine dayanır. IP değişiminde keşif kaydı otomatik olarak yetkili hedefe dönüşmez.
+A QR invitation contains a random 256-bit token. It expires after 120 seconds and is reserved on the first valid request. Compare both fingerprints before approving. A rejected or expired attempt needs a new invitation.
 
-## İzinler
+The default listener uses `127.0.0.1`. A user can select a private or link-local IPv4 address. There is no public address mode, port forwarding or IPv6 support. Bonjour can advertise a short identifier and address. A new endpoint must pass a pinned TLS exchange with the known identity. A forgotten peer cannot regain permission through discovery. The phone initiates connections and has no listening port.
 
-| İzin | Sağladığı erişim | Sınır |
-| --- | --- | --- |
-| Dosya | Yeni dosya önerisi ve onaylanan aktarım | Otomatik kabul varsayılan olarak kapalıdır. Yalnızca tek eş ve ekranda gösterilen Gelenler klasörü için açılabilir. Dosya çalıştırılmaz. |
-| Pano | PNG veya UTF-8 teslimi | Kullanıcı ayrıca kopyalamayı seçer. Arka planda pano okunmaz. |
-| Bağlantı | HTTP ve HTTPS metni | Alan adını inceleyip Aç veya Kopyala seçilir. |
-| Klasör | Seçilen klasördeki hariç tutulmayan normal dosyaları ve alt dizinleri listeleme ve okuma | Gizli kişisel klasör seçme. Okumak için ek onay yok. Yazma kararı alıcıdaki önizlemeden sonra verilir. |
-| Medya | Oynatma, parça, atlama, durum ve sistem ses denetimleri | Tuş simülasyonu kullanılmaz. Windows oynatıcı bilgisi okunduktan sonra etkin hedef değişirse önceki parçaya bağlı komut reddedilir. |
-| Sunum | Etkin PowerPoint veya Keynote hedefi | Windows’ta yalnızca tek PowerPoint süreci ve doğru ön plan penceresi kabul edilir. COM ile doğrudan sunum denetlenir. Başka uygulamaya tuş gönderilmez. |
-| İzleme | İstek üzerine CPU, RAM ve disk | Windows GPU Engine sayacı varsa en yoğun motor ölçülür. Sıcaklık yok. |
-| Giriş | Windows Not Defteri odaktayken sınırlı giriş | Her oturumda onay, görünür yardımcı, Ctrl+Alt+F12, yaklaşık 3,2 saniyelik bağlantı ve 60 saniyelik hareketsizlik sınırı. |
+## Device permissions
 
-İzinler eş başına verilir. Uygulama dosya izinlerini hem gönderim hem alım için kullanır. İzin kaldırılınca ilgili bekleyen işler iptal edilir ve izlenen soketler kapatılır. Cihazı unut kaydı siler. Daha önce teslim edilen dosyalar kalır. Karşı uçta bulunan ayrı eş kaydı otomatik silinmez. Her iki uçtan kaldırma için aynı eylemi diğer tarafta da uygula.
+| Grant | Access and limits |
+| --- | --- |
+| Files | Offer a file and complete an accepted transfer. Automatic acceptance is off by default and limited to a selected device and the displayed inbox. Bridge never runs received files. |
+| Clipboard | Transfer UTF-8 text or a PNG. Copying requires a separate local action. Bridge does not monitor the clipboard in the background. |
+| Links | Review the domain and URL of an HTTP or HTTPS link. Opening requires current access to the source. An authorized local copy can remain available offline. |
+| Folders | List and read eligible files and subfolders of a chosen share without another prompt. Choose a dedicated folder. Applying changes requires a local review. |
+| Media | Control playback, tracks, position and volume. Windows checks the selected player and rejects stale targets. |
+| Presentation | Control an active presentation. The Windows adapter checks for a single PowerPoint process and matching foreground window and uses COM. |
+| Monitoring | Read CPU, memory, disk and supported Windows GPU Engine measurements on request. Each direction is granted independently. Temperature is unavailable. |
+| Remote input | Each session requires local approval. The visible Windows helper targets foreground Notepad only. Ctrl+Alt+F12 stops it. Loss of heartbeat for roughly 3.2 seconds or 60 seconds of inactivity ends a session. |
 
-## Veri konumları
+The experimental Mac helper requires Accessibility approval. It attempts text insertion only in foreground TextEdit with no selected text. Lock, focus and shutdown behavior still need a Mac. Windows input is subject to integrity restrictions. Elevated targets are unsupported. Do not use sensitive sessions for testing.
 
-- Windows’ta %LOCALAPPDATA%\\BridgeLocal, macOS’ta ~/Library/Application Support/BridgeLocal. identity.json mühürlü anahtarı veya Keychain kaydını tanımlar. bridge.sqlite eşleri, yetkileri, dosya adlarını, özetleri, yerel yolları ve devam noktalarını içerir. SQLite ve aktarılan dosyalar uygulama düzeyinde ayrıca şifrelenmez.
-- Inbox doğrulanmış dosyaları saklar. Private geçici gönderim kopyaları ve alınan pano veya bağlantı verilerini tutar. Aktif işler yeniden başlatma için kalır. Başarılı gönderim, iptal veya açık kopyalama geçici içeriği temizler. Kullanılmayan alınmış pano ve bağlantı içeriği bir sonraki açılışta temizlenir. Geçmişte dosya adları ve özetleri kalır. Çökme sırasında iş kaydı oluşmadan kalan geçici kopyalar için otomatik temizlik eksiktir.
-- Dosya yayımlama aynı birimde sabit bağlantı gerektirir. İsim çakışması numaralı yeni ad üretir. Dosya bağlantılarını ve Windows junction yollarını reddeden denetimler uygulanır. Kötü niyetli yerel süreçlerin aynı anda yol değiştirmesine karşı tam koruma ve tüm reparse türleri doğrulanmadı.
-- Eşitleme seçilen dizinde gizli .bridge-undo kayıtları bırakabilir. Son değişim geri alındığında eski içerik ayrı bir adla döner. İki dakikalık karşılaştırma ve izleyici değişiklikleri bildirir. Silme varsayılan olarak kapalıdır. Seçiliyse yalnızca önizleme ve tekrar doğrulamadan sonra ortak sürümü değişmemiş dosya kurtarma alanına taşınır. İzni kaldırmak eşitleme kayıtlarını siler, diskteki yedekleri geri yüklemez.
-- Mobilde eş listesi UserDefaults içinde, son seçilen hedef ile kuyruk App Group içinde, alınan dosyalar Documents altındaki işlem dizininde kalır. Anahtar Keychain’dedir.
+Permissions belong to individual peers. Revocation cancels affected pending work and closes tracked connections. It cannot undo work already sent to the operating system. **Forget device** removes the local pairing. Remove the other endpoint's record separately. Delivered files remain on disk.
 
-## Tarayıcı ve kabuk
+## Local storage
 
-Yerel tarayıcı arayüzü sadece loopback üzerinden ayrı bir rastgele portta açılır. Host ve POST Origin denetimi, tek kullanımlık terminal kodu ve sekme oturum anahtarı kullanır. Tarayıcıyı kapatmak hizmeti sonlandırmaz. Güvenilmeyen eklentilere sahip bir profili kullanma. Tauri paketinde yerel hizmet paket içindeki Node ile çalışır. Hizmetin geçici erişim bilgisi Rust sürecine özel borudan iletilir. Tauri komutları izinli işlem listesi ile sınırlıdır. [Tauri yetenekleri](https://v2.tauri.app/security/capabilities/) yerel pencereye atanır. Mobil web farklı portta TLS gerektirir. Tarayıcı için Secure, HttpOnly, SameSite=Strict çerezi ve CSRF değeri, Kestirmeler için tek kullanımlık gönderim yetkisi gerekir. Güvenlik duvarı, sistem güven deposu veya yetki düzeyleri değiştirilmez.
+- Windows uses `%LOCALAPPDATA%\BridgeLocal` and macOS uses `~/Library/Application Support/BridgeLocal`. `identity.json` refers to the protected key. `bridge.sqlite` holds names, paths, digests, grants and resume offsets. The database and files have no additional application-level encryption.
+- `Inbox` holds verified deliveries. `Private` contains staging copies and temporary clipboard or link content. Pending jobs can survive restart. Successful use, cancellation or revocation clears associated temporary content. Unused completed private deliveries expire on restart. Names and digests can remain in history. A crash before a job is recorded can leave a staging file behind.
+- Clipboard payloads have a 20 MiB limit. PNG images also have a 36 million pixel limit. Bridge checks access and content before use, prevents concurrent actions on one item and permits retry after a failed copy.
+- Publishing requires same-volume hard links. A name collision creates a numbered filename. Path checks reject links and Windows junctions. Protection against every reparse type and hostile local path races is unverified.
+- Sync can leave local versions in `.bridge-undo`. The watcher and periodic comparisons report changes. Propagating deletions is off by default. When enabled, verified unchanged files move into recovery after explicit review. Removing a share ends access. Local recovery records retain folder and file identity and content digests. Recovery leaves network access disabled.
+- The first 1.0 upgrade creates a consistent `before-1.1.sqlite` database backup. It can contain old grants. Restore only into an isolated copy and review permissions. See [rollback](RELEASE-1.1.1.md).
+- On iOS, peer preferences live in UserDefaults. The App Group holds the queue and selected destination. Received files go to per-job directories in Documents. An exclusive lease coordinates app and extension uploads. Optional background checks request a folder change token and leave copying to the user.
 
-## Bilinen sınırlar
+## Local UI and web access
 
-Kontrol yardımcısı gerçek kilit ekranı ve kullanıcı girişi sınamalarını geçmeden hassas oturumlarda kullanılmamalıdır. [Windows SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput) bütünlük düzeyi sınırlamalarına tabidir. Kullanıcı izni alınmış olsa da yükseltilmiş hedeflere müdahale desteği yoktur. Sistem komutları WebView veya uzak eşten alınmaz. Adaptörler sabit seçiciler kullanır. Erişim iptali işletim sistemine daha önce iletilmiş işlemleri geri alamaz. Aynı kullanıcının yerel olarak değiştirebildiği dosyalar ve paketler güven sınırının içindedir.
+The browser UI listens on a separate random loopback port. It checks Host and POST Origin and requires a single-use login code and tab session token. Closing the tab leaves the service running. Use a trusted browser profile.
+
+Tauri starts the bundled Node service. A private pipe passes the session credential to Rust. The local window has a limited command set. Native adapters accept defined operations only. Local software running as the current user and writable packages are inside the trust boundary.
+
+Mobile web sharing requires trusted HTTPS on a separate port. Browser sessions use Secure, HttpOnly, SameSite=Strict cookies and a CSRF value. Shortcuts use a single-use upload grant. Bridge does not change system certificate trust, firewall rules or privilege levels.

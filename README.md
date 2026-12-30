@@ -1,135 +1,112 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/icon.png" width="78" alt="Bridge" />
+  <img src="apps/desktop/src-tauri/icons/icon.png" width="76" alt="" />
 </p>
-
 <h1 align="center">Bridge</h1>
-<p align="center">Aynı ağdaki cihazların arasında dosya, metin ve bağlantı paylaş.</p>
+<p align="center">Move files between your devices, review folder changes and run a slide show over your local network.</p>
 <p align="center">
-  <a href="#windows">Windows</a> ·
-  <a href="#development">Geliştirme</a> ·
-  <a href="docs/APPLE.md">iPhone ve iPad</a> ·
-  <a href="docs/VERIFICATION.md">Testler</a> ·
-  <a href="LICENSE">MIT</a>
+  <a href="#get-started-on-windows">Get started</a> ·
+  <a href="#share-and-recover-files">Sharing</a> ·
+  <a href="docs/APPLE.md">iPhone &amp; iPad</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="docs/VERIFICATION.md">Test results</a>
 </p>
 
-Bridge, dosyaları eşleştirdiğin cihazlar arasında doğrudan taşır. Hesap açman veya dosyanı bir sunucuya yüklemen gerekmez. Bağlantı koparsa alıcı son kaydedilen konumu bildirir. Aktarım oradan devam eder ve iki uçtaki SHA-256 özetleri karşılaştırılır.
+**1.1.1-alpha.1** · Local Windows x64 preview · [Release notes](docs/RELEASE-1.1.1.md) · [Known limitations](docs/STATUS.md)
 
-![Windows’ta teslim edilen PDF ve karşı cihaza gönderilen metin](docs/images/bridge.png)
+Bridge sends files directly between paired devices. No account or cloud storage is required. If a transfer stops, the receiver tells the sender where to resume. Bridge checks the completed file against its SHA-256 digest before putting it in the inbox.
+
+![A PDF received and text sent between two test devices in Bridge for Windows](docs/images/bridge.png)
+
+> The Windows tests use separate profiles on one computer. A 1 GiB transfer resumed from 512 MiB after a receiver restart. Physical iPhone and iPad transfers, macOS builds and pasting into Paint or Word still need verification. Use test files on a private network.
 
 <details>
-<summary>İlk açılış, koyu tema, kumanda ve klasör önizlemesi</summary>
+<summary>See pairing, dark mode, presentation controls and folder preview</summary>
 
-| İlk cihazı bağlama | Koyu tema |
+| Connect a device | Dark mode |
 | --- | --- |
-| ![İlk açılış](docs/images/pairing.png) | ![Koyu temada dosya aktarımı](docs/images/dark.png) |
-| **Sunum kumandası** | **Eşitlemeden önce değişen dosyalar** |
-| ![Sunum kumandası](docs/images/remote.png) | ![Klasör önizlemesi](docs/images/folder.png) |
+| ![Pairing](docs/images/pairing.png) | ![Transfer history in dark mode](docs/images/dark.png) |
+| **Presentation remote** | **Review before applying** |
+| ![Presentation controls](docs/images/remote.png) | ![Folder change preview](docs/images/folder.png) |
 
-[Genişliği 375 piksel olan tarayıcı görünümü](docs/images/narrow.png)
+[See the narrow layout at 375 pixels](docs/images/narrow.png)
 
 </details>
 
-**1.0 alfa** · Windows x64 üzerinde iki yerel eşle sınandı. macOS, iPhone ve iPad için kaynaklar mevcut. Apple derlemeleri ve farklı fiziksel cihazlar arasındaki kullanım henüz doğrulanmadı. Denemeler için yedekli dosyalar kullan.
+## Get started on Windows
 
-<a id="windows"></a>
-## Windows’ta ilk beş dakika
+Builds are in the local `out` directory. This preview has no public release. Both packages are unsigned and require WebView2.
 
-**Taşınabilir paketle** `Bridge-Tauri-Windows-x64.zip` arşivini boş bir klasöre çıkar. `bridge.exe` ile yanındaki `runtime` klasörünü birlikte tut. WebView2 Runtime gerekir. Node.js paket içindedir. NSIS kurulumunun adı `Bridge-Tauri-Setup-x64-unsigned.exe`. Her iki paket de imzasızdır. Derleme çıktıları kaynak deposunda tutulmaz.
+| Package | How to run it |
+| --- | --- |
+| `Bridge-Tauri-Windows-x64.zip` | Extract into an empty folder. Keep `bridge.exe` beside `runtime` and launch it. Node.js is included. |
+| `Bridge-Tauri-Setup-x64-unsigned.exe` | Windows installer for a disposable test account. A clean installation and upgrade still need verification. |
 
-**Kaynaktan hızlı deneme** için Node.js 24.12 veya üstü, npm ve güncel bir tarayıcı yeterli. Aşağıdaki komutlar yerel tarayıcı arayüzünü açmak için bir adres ve tek kullanımlık kod üretir. Windows pano ve giriş yardımcılarını derlemek için ayrıca `npm.cmd run package` çalıştır.
+Compare the package with `out/SHA256SUMS` using `Get-FileHash`. When upgrading, quit Bridge and back up your profile and shared folders first. [Read the upgrade and rollback guide](docs/RELEASE-1.1.1.md).
+
+1. **Choose your network.** Bridge starts on this computer only. In **Settings → Network interface**, choose your private IPv4 address. Select **Quit** and reopen Bridge.
+2. **Pair the devices.** Choose **Connect your first device → Create QR code**. Scan it on the other device or use **Connect manually**. The invitation lasts two minutes. Keep the local browser login code private.
+3. **Check the fingerprint.** Compare the device name and certificate fingerprint before you approve the request. New pairs can offer files. Enable other features individually under **Devices → Permissions**.
+4. **Send a file.** Drop files on the destination device and select **Accept** on the receiver. Check **Inbox** for the completed files.
+
+If pairing stalls, check Wi-Fi client isolation and access to port `47361/TCP`. Bridge leaves firewall rules unchanged. After an address change, use **Permissions → Update connection**. Bridge verifies the device certificate before saving the new address.
+
+New desktop profiles start in English. **Settings** also offers Turkish. Saved language choices are preserved.
+
+## Share and recover files
+
+**Review folder changes.** Under **Sync**, choose a folder and direction, then **Save → Preview**. In **Receive only**, a missing local file appears as **Missing · Restore**. Choose **Apply** to bring it back. Two-way mode asks separately about missing files. Deletion propagation is off by default.
+
+**Resolve a conflict.** When both originals differ, **Keep both** saves a separate copy and leaves the conflict visible. **Use remote version** backs up the local file before replacing it. **Keep local version** leaves the other device in control of its own copy. Review and accept the update there to finish.
+
+**Recover an older version.** Open **Sync → Local recovery** even if you have forgotten the device. When the original name is taken, Bridge restores under a new name. For an untracked backup, inspect the size and digest before choosing a new filename.
+
+![Restoring a previous version after removing a device](docs/images/recovery.png)
+
+**Send a photo and return a PDF.** This is a device test to try after [setting up the iOS client](docs/APPLE.md). Enable **Clipboard** for the phone on Windows. From Photos choose **Share → Bridge → Queue for clipboard delivery**. On Windows choose **Accept**, then **Copy to clipboard**. Wait for **Copied to clipboard** before pressing Ctrl+V. You can retry or **Save as file** if copying fails. To return a PDF, drop it on the phone’s card and accept it with Bridge open on the phone.
+
+Clipboard images are limited to 20 MiB and 36 million pixels. Send the original as a file to preserve a larger image. For links, check the destination domain before choosing **Open**. If the source goes offline you can still copy an available, authorized link.
+
+**Run a presentation.** Grant **Presentation** on the target computer and open a single PowerPoint presentation. Choose **Remote → Presentation** on the other device. **Black out** hides the slide and **Show slide** restores it. Bring the slide show back to the foreground if Bridge rejects a command. Playback, system monitoring and remote input each require separate permission. Windows input is limited to a locally approved Notepad session.
+
+## Build from source
+
+The desktop uses React and TypeScript in a browser or a Tauri 2 window. Rust handles the tray, native dialogs and a restricted set of commands. A local Node.js service handles peer connections, transfer state and SQLite. The [Apple client](apps/apple) uses SwiftUI and shares BridgeKit with its Share extension.
+
+For the browser interface, use Node.js 24.12 or later and npm. Run these commands from the repository root.
 
 ```powershell
-git clone https://github.com/mertey19/bridge.git
-cd bridge
 npm.cmd ci --no-fund --no-audit
 npm.cmd run build
 npm.cmd start
 ```
 
-### İki cihazı bağla
+Open the printed local URL and enter the single-use code. To listen on a private network, list interfaces with `node apps/desktop/server.mjs --addresses` and pass your address to `npm.cmd start -- 192.168.1.25`. Closing the tab leaves the service running. Stop it with Ctrl+C in the terminal.
 
-1. İlk açılışta Bridge yalnızca kendi bilgisayarını dinler. Tauri’de **Ayarlar** bölümünden özel ağ adresini seç, **Tam çıkış** yap ve tekrar aç. Tarayıcı sürümünde adresleri `node apps/desktop/server.mjs --addresses` ile listele. Kendi adresinle örneğin `npm.cmd start -- 192.168.1.25` çalıştır.
-2. **İlk cihazını bağla** ile iki dakika geçerli bir davet oluştur. Karşı cihazda QR kodu tara veya **Elle bağlan** alanına daveti yapıştır. Yerel oturum kodunu paylaşma.
-3. Adı ve sertifika parmak izini karşılaştırıp isteği onayla. İlk yetki yalnızca dosya teklifidir. Pano, bağlantı, klasör ve kumanda izinleri ayrı ayrı açılır.
-4. Bir veya daha fazla dosyayı bırak, alıcıda **Kabul et** seç ve **Gelenler** klasörünü kontrol et. Bağlantıyı sonlandırmak için **İzinler → Cihazı unut** kullan.
+### Windows desktop
 
-Bağlantı kurulamıyorsa iki cihazın da aynı özel ağda olduğuna bak. Wi-Fi istemci yalıtımı veya güvenlik duvarı `47361/TCP` erişimini engelleyebilir. Bridge otomatik güvenlik duvarı kuralı eklemez.
-
-### Sunum ve medya
-
-Hedef bilgisayarda **İzinler** içinden **Sunum** veya **Medya** erişimini aç. Gönderen masaüstünde bağlantı yenilendiğinde cihaz kartındaki **Kumanda** düğmesi görünür. PowerPoint’te tek bir sunum aç. Gösteri sırasında başka bir pencereye geçilirse Bridge slayt komutunu reddeder. **Karart** ile slaytı gizle, **Göster** ile geri getir. **Durumu yenile** sunum adını ve varsa slayt numarasını getirir. Medya sekmesindeki **Ses düzeyi** mevcut ayarı değiştirmeden okur.
-
-### Neler çalışıyor?
-
-| Özellik | Windows’ta doğrulanan kapsam |
-| --- | --- |
-| Dosyalar | Çift yönlü PDF, yarıda kesilen 1 GiB aktarım, çakışan adlar ve erişim iptali |
-| Pano ve bağlantılar | Türkçe metin ve PNG aktarımı, URL doğrulama, kopyalama için ayrı onay |
-| Klasörler | Alt klasörler, yön seçimi, değişiklik önizlemesi, çakışan kopyalar ve geri alma |
-| Kumanda | PowerPoint slayt geçişi, karartma, odak kontrolü, medya duraklatma ve sürdürme |
-| İzleme | CPU, bellek, disk ve desteklenen Windows GPU sayaçları |
-
-Klasörlerde silme yayılımı kapalı başlar. İki yönlü kullanımda her uç kendi önizlemesini onaylar. Windows’ta PowerPoint ve yalıtılmış Chrome oynatıcısı TLS üzerinden sınandı. Word veya Paint’e gerçek yapıştırma henüz doğrulanmadı. [On özelliğin platform bazlı kaydı](docs/VERIFICATION.md) kapsamı ayrıntılandırır.
-
-<a id="development"></a>
-## Geliştirme
-
-Rust ve Tauri pencereyi, tepsiyi, dosya seçiciyi ve izin verilen arayüz komutlarını yönetir. Yerel Node.js hizmeti TLS bağlantılarını, aktarım kuyruğunu ve SQLite veritabanını tutar. React arayüzü hem WebView2 içinde hem de yerel tarayıcıda çalışır.
-
-| Dizin | İçerik |
-| --- | --- |
-| [apps/desktop](apps/desktop) | React, TypeScript ve Tauri 2 |
-| [apps/apple](apps/apple) | SwiftUI, BridgeKit, Paylaş uzantısı ve XcodeGen |
-| [apps/web](apps/web) | Güvenilen HTTPS üzerinden sınırlı web paylaşımı |
-| [crates](crates) | Dosya güvenliği, eşitleme, platform işlemleri ve taşıma |
-| [protocol](protocol) | Protokol sınırları ve ortak mesaj örneği |
-| [tests](tests) | İki süreç, arayüz, paket ve işletim sistemi sınamaları |
-
-### Windows x64 derlemesi
-
-Node.js 24.18.0, Rust stable MSVC, rustfmt, Clippy, Visual Studio C++ Build Tools, Windows SDK, .NET Framework x64 C# derleyicisi ve WebView2 kullanıldı. Arayüz testleri için Chrome gerekir. Farklı bir kurulumda `BRIDGE_BROWSER` değişkenini ayarla.
+Use Rust stable for MSVC with Clippy and rustfmt, Visual Studio C++ Build Tools, the Windows SDK, .NET Framework x64 C# compiler, WebView2 and Chrome. Set `BRIDGE_BROWSER` for a custom Chromium path. Allow 3 GiB of free space for the large test and keep the Git history for old-client comparisons.
 
 ```powershell
-npm.cmd ci --no-fund --no-audit
 npm.cmd run test:peers
+node --test tests/Bridge-1.1-regresyon.test.mjs
 .\scripts\verify.ps1 -Native -Large
 npm.cmd run test:native
-node --test tests/control.e2e.mjs
-node --test tests/media.e2e.mjs
-.\scripts\test-clipboard.ps1 -Memory
-.\target\release\bridge.exe
-```
-
-PowerPoint kurulu bir bilgisayarda tüm sunumları kapattıktan sonra `powershell.exe -NoProfile -STA -File scripts/test-presentation.ps1 -FocusTimeoutSeconds 75` çalıştır. Test üç geçici slayt oluşturur. Windows odak geçişine izin vermezse günlükte adı geçen test penceresini öne getir. Çalışan bir sunum varsa test işlem yapmadan durur.
-
-`-Large` testi için en az 3 GiB boş alan ayır. Testler ayrı kimlik ve geçici klasör kullanır. Paketlemeden önce uygulamada **Tam çıkış** yap.
-
-```powershell
 npm.cmd run native:build
 node scripts/native.mjs --portable
 node scripts/release.mjs
 ```
 
-Kurulum çıktısı `target/release/bundle/nsis` içinde oluşur. `out/RELEASE.json` paket adlarını, bayt boyutlarını ve SHA-256 özetlerini listeler. `Bridge-Windows-x64.zip` ayrı bir tarayıcı paketidir ve sistemde Node.js gerektirir.
+[Windows integration checks](docs/VERIFICATION.md) cover PowerPoint, media, input and the clipboard. Run interactive checks only in an isolated test session.
 
-### macOS ve Apple istemcileri
+### macOS and iOS
 
-Mac üzerinde Node.js, Chrome ve Keychain gerekir. Yerel kabuk için Rust ile Xcode, mobil hedefler için XcodeGen de gerekir. İlk çalıştırmada Keychain erişimi istenebilir.
+Use a Mac with Xcode, XcodeGen, an iOS 17 or later simulator, Chromium, Node.js and Rust. The default project can be generated without private signing settings.
 
 ```bash
 npm ci --no-fund --no-audit
-npm run test:peers
-npm run build
-npm start
-# Hizmeti durdurduktan sonra
 bash scripts/verify.sh --native
-(cd apps/desktop && npx --no-install tauri build)
 ```
 
-macOS paketinde Node.js erişimini ayrıca doğrula. Uygulama imzalama, App Group, kamera, yerel ağ, Safari ve Kestirmeler için [Apple kurulum rehberini](docs/APPLE.md) izle.
+[Apple setup and Shortcuts](docs/APPLE.md) · [Protocol v1](docs/PROTOCOL.md) · [Security and data retention](docs/SECURITY.md) · [Maintenance log](docs/BRIDGE-1.1.1-STATUS.md) · [Demo guide](docs/DEMO.md)
 
-## Güvenlik ve lisans
-
-Eşleştirme davetini gizli tut. Yerel veriler Windows’ta `%LOCALAPPDATA%\BridgeLocal` altında saklanır. Programı kaldırmak için önce **Tam çıkış** yap. NSIS kurulumu Windows’un yüklü uygulamalar listesinden kaldırılabilir. Taşınabilir paketin program klasörü kullanıcı verilerinden ayrıdır.
-
-[Güvenlik modeli](docs/SECURITY.md) · [Protokol](docs/PROTOCOL.md) · [Doğrulama](docs/VERIFICATION.md) · [MIT lisansı](LICENSE) · [Bağımlılıklar](docs/THIRD_PARTY.md)
+Bridge is distributed under the [MIT license](LICENSE). See the [dependency notices](docs/THIRD_PARTY.md) and the licenses included with packaged runtimes.

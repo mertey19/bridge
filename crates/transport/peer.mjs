@@ -1,3 +1,5 @@
+import { checkFolderProposal, importFolderProposal } from '../core/sync.mjs'
+import fs from 'node:fs'
 import https from 'node:https'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -38,6 +40,34 @@ export class BridgePeer extends TransferStore {
   pending = new Map()
   sessions = new Map()
   remoteGrants = new Map()
+  networkEpoch = new Map()
+  reconnecting = new Set()
+  closed = false
+  async refreshAddress(pin, candidate, stillValid = () => true) {
+    this.peer(pin)
+    check(!candidate.pin || candidate.pin === pin, 'IDENTITY')
+    const next = endpoint({ ...candidate, pin })
+    check((next.host === '127.0.0.1') === (this.host === '127.0.0.1'), 'DENIED')
+    const before = this.networkEpoch.get(pin)
+    const reply = await requestPeer(this.keys, next, 'hello')
+    check(!this.closed && stillValid() && this.networkEpoch.get(pin) === before, 'DENIED')
+    const current = this.peer(pin)
+    check(Array.isArray(reply.permissions), 'INVALID')
+    if (current.host !== next.host || current.port !== next.port) {
+      this.networkEpoch.set(pin, randomUUID())
+      stopControls(this, pin)
+      for (const [socket, key] of this.sockets) if (key === pin) socket.destroy()
+      for (const [id, controller] of this.active)
+        if (this.job(id).pin === pin) {
+          controller.abort()
+          if (!finalStates.includes(this.job(id).status)) this.mark(id, 'queued')
+        }
+      this.run('UPDATE peers SET host=?,port=? WHERE pin=?', next.host, next.port, pin)
+      this.remoteGrants.delete(pin)
+    }
+    this.sessions.set(pin, Date.now())
+    return { host: next.host, port: next.port }
+  }
   active = new Map()
   sockets = new Map()
   rates = new Map()
@@ -66,7 +96,8 @@ export class BridgePeer extends TransferStore {
       },
       (req, res) => {
         this.route(req, res).catch((e) => {
-          if (!res.headersSent && !res.destroyed) sendJson(res, { error: protocolErrorCode(e) }, 403)
+          if (!res.headersSent && !res.destroyed)
+            sendJson(res, { error: protocolErrorCode(e) }, 403)
         })
       },
     ))
@@ -94,12 +125,16 @@ export class BridgePeer extends TransferStore {
     check(invite.v === 1 && invite.expires > Date.now(), 'EXPIRED')
     const p = endpoint(invite)
     check(p.pin !== this.keys.pin, 'IDENTITY')
+    const epoch = this.networkEpoch.get(p.pin)
     const result = await requestPeer(this.keys, p, 'pair', {
       token: invite.token,
       name: this.name,
       port: this.port,
     })
-    this.addPeer({ ...p, name: result.name })
+    check(!this.closed && this.networkEpoch.get(p.pin) === epoch, 'DENIED')
+    check(Date.now() < invite.expires, 'EXPIRED')
+    if (this.one('SELECT pin FROM peers WHERE pin=?', p.pin)) await this.refreshAddress(p.pin, p, ()=>Date.now()<invite.expires)
+    else this.addPeer({ ...p, name: result.name })
     return p.pin
   }
   async pairing(pin, ip, messageData, res) {
@@ -115,13 +150,15 @@ export class BridgePeer extends TransferStore {
     const id = randomUUID()
     return await new Promise((resolve, reject) => {
       const expire = setTimeout(() => finish(false), inv.expires - Date.now())
-      const finish = (accept) => {
+      const finish = async (accept) => {
         if (!this.pending.delete(id)) return
         clearTimeout(expire)
         try {
           check(accept && Date.now() < inv.expires && !res.destroyed, 'DENIED')
-          this.addPeer(p)
-          resolve({ name: this.name, permissions: ['file'] })
+          if (this.one('SELECT pin FROM peers WHERE pin=?', pin)) {
+            if (p.port) await this.refreshAddress(pin, p, () => !res.destroyed && Date.now() < inv.expires)
+          } else this.addPeer(p)
+          resolve({ name: this.name, permissions: this.peer(pin).permissions })
         } catch (e) {
           reject(e)
         }
@@ -149,23 +186,30 @@ export class BridgePeer extends TransferStore {
       watchShare(this, pin)
       this.setting('source:' + pin, '')
       this.setting('folder:' + pin, '')
-      this.setting('undo:' + pin, '')
     }
     for (const transfer of this.all(
       "SELECT * FROM jobs WHERE pin=? AND kind!='file' AND status='done'",
       pin,
     ))
-      if (!list.includes(transfer.kind)) this.clearPrivate(transfer)
+      if (!list.includes(transfer.kind) && transfer.dir === 'in' && transfer.file) {
+        this.clearPrivate(transfer)
+        this.contentState.set(transfer.id, 'revoked')
+      }
     for (const transfer of this.all(
       "SELECT * FROM jobs WHERE pin=? AND status NOT IN ('done','cancelled','denied')",
       pin,
     )) {
-      if (!list.includes(transfer.kind)) this.control(transfer.id, 'cancelled')
+      if (
+        !list.includes(transfer.kind) ||
+        (!list.includes('folder') && this.setting('proposal:' + transfer.id))
+      )
+        this.control(transfer.id, 'cancelled')
     }
     stopControls(this, pin)
     for (const [socket, key] of this.sockets) if (key === pin) socket.destroy()
   }
   forget(pin) {
+    this.networkEpoch.set(pin, randomUUID())
     this.permissions(pin, [])
     this.run('DELETE FROM sync WHERE pair=?', pin)
     this.setting('folder:' + pin, '')
@@ -208,6 +252,7 @@ export class BridgePeer extends TransferStore {
         name: this.name,
         permissions: p.permissions,
         chunk: protocol.chunk,
+        clipboard: protocol.clipboard,
         folderChange: changeToken(this, pin),
       })
     if (action === 'manifest' || action === 'block') {
@@ -215,8 +260,38 @@ export class BridgePeer extends TransferStore {
       if (result) sendJson(res, result)
       return
     }
+    if (action === 'folderOffer') {
+      const proposal = validateOffer(messageData)
+      if (proposal.name !== messageData.name) throw Error('CONFLICT')
+      checkFolderProposal(this, pin, messageData)
+      const key = 'proposal:' + proposal.id
+      const previous = JSON.parse(this.setting(key) || 'null')
+      if (previous)
+        check(
+          previous.relative === messageData.relative && previous.share === messageData.share,
+          'CONFLICT',
+        )
+      else check(!this.one('SELECT 1 FROM jobs WHERE id=?', proposal.id), 'CONFLICT')
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        const job = this.incoming(pin, proposal, false)
+        if (!previous)
+          this.setting(
+            key,
+            JSON.stringify({ relative: messageData.relative, share: messageData.share }),
+          )
+        this.db.exec('COMMIT')
+        return sendJson(res, { ...transferStatus(job), batch: protocol.batch })
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
+      }
+    }
     if (action === 'offer')
-      return sendJson(res, { ...transferStatus(this.incoming(pin, messageData)), batch: protocol.batch })
+      return sendJson(res, {
+        ...transferStatus(this.incoming(pin, messageData)),
+        batch: protocol.batch,
+      })
     if (action === 'cancel' || action === 'decline') {
       const transfer = this.job(id, pin, action === 'cancel' ? 'in' : 'out')
       if (!finalStates.includes(transfer.status))
@@ -258,7 +333,9 @@ export class BridgePeer extends TransferStore {
   async call(pin, route, data, raw = false, signal) {
     const p = this.peer(pin)
     check(p.port, 'OFFLINE')
+    const epoch = this.networkEpoch.get(pin)
     const r = await requestPeer(this.keys, p, route, data, raw, signal)
+    check(!this.closed && epoch === this.networkEpoch.get(pin), 'OFFLINE')
     this.peer(pin)
     this.sessions.set(pin, Date.now())
     if (route === 'hello') {
@@ -285,7 +362,37 @@ export class BridgePeer extends TransferStore {
     const jobs = this.all(
       "SELECT id,dir,name,size,kind,pin,offset,touched,error,status,(file IS NOT NULL) AS available FROM jobs ORDER BY (status NOT IN ('done','cancelled','denied')) DESC,touched DESC LIMIT 160",
     )
-    for (const transfer of jobs) transfer.speed = this.rates.get(transfer.id) || 0
+    for (const transfer of jobs) {
+      transfer.speed = this.rates.get(transfer.id) || 0
+      if (transfer.dir === 'in' && transfer.kind === 'file') {
+        const proposal = JSON.parse(this.setting('proposal:' + transfer.id) || 'null')
+        const owner = peers.find((p) => p.pin === transfer.pin)
+        if (
+          proposal &&
+          !proposal.applied &&
+          owner?.permissions.includes('file') &&
+          owner?.share?.rev === proposal.share &&
+          !owner.share.paused
+        )
+          transfer.relative = proposal.relative
+      }
+      if (transfer.dir === 'in' && transfer.kind !== 'file' && transfer.status === 'done') {
+        const file = this.job(transfer.id).file
+        const readable = file && fs.lstatSync(file, { throwIfNoEntry: false })
+        const allowed = peers.some(
+          (p) => p.pin === transfer.pin && p.permissions.includes(transfer.kind),
+        )
+        transfer.available = Number(
+          !!readable &&
+            readable.isFile() &&
+            readable.nlink === 1 &&
+            allowed &&
+            !this.consuming.has(transfer.id),
+        )
+        transfer.content =
+          this.contentState.get(transfer.id) || (transfer.available ? 'ready' : 'expired')
+      }
+    }
     return {
       name: this.name,
       pin: this.keys.pin,
@@ -298,6 +405,9 @@ export class BridgePeer extends TransferStore {
       control: this.controlState,
     }
   }
+  importProposal(id) {
+    return importFolderProposal(this, id)
+  }
   control(id, action) {
     const transfer = this.job(id)
     this.change(id, action)
@@ -309,7 +419,10 @@ export class BridgePeer extends TransferStore {
     const transfer = this.job(id, null, 'out')
     const { pin } = transfer
     this.peer(pin, transfer.kind)
-    check(!this.active.has(id) && ['queued', 'waiting', 'sending'].includes(transfer.status), 'BUSY')
+    check(
+      !this.active.has(id) && ['queued', 'waiting', 'sending'].includes(transfer.status),
+      'BUSY',
+    )
     const controller = new AbortController()
     this.active.set(id, controller)
     const start = performance.now()
@@ -353,7 +466,10 @@ export class BridgePeer extends TransferStore {
         this.rates.set(id, Math.round((sent * 1000) / Math.max(1, performance.now() - start)))
         r = next
       }
-      check(r.status === 'done' && r.offset === transfer.size && r.sha === transfer.sha, 'INTEGRITY')
+      check(
+        r.status === 'done' && r.offset === transfer.size && r.sha === transfer.sha,
+        'INTEGRITY',
+      )
       this.mark(id, 'done')
       this.progress(id, transfer.size)
       this.clearPrivate(transfer)
@@ -368,6 +484,7 @@ export class BridgePeer extends TransferStore {
     }
   }
   close() {
+    this.closed = true
     for (const p of this.pending.values()) p.finish(false)
     for (const c of this.active.values()) c.abort()
     stopControls(this)

@@ -5,6 +5,26 @@ import Security
 public struct Target:Codable,Identifiable,Equatable {
     public let host:String, port:Int, pin:String, name:String
     public var id:String { pin }
+    public func address(in invitation: String, now: Date = Date()) throws -> Target {
+        let bytes = Data(invitation.utf8)
+        guard bytes.count <= 16384,
+              let message = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any],
+              message["v"] as? Int == 1, let token = message["token"] as? String, !token.isEmpty,
+              let expiry = message["expires"] as? Double, expiry > now.timeIntervalSince1970 * 1000,
+              let candidate = try? JSONDecoder().decode(Target.self, from: bytes)
+        else { throw DeliveryFailure.invalid }
+        guard candidate.pin == pin else { throw DeliveryFailure.identity }
+        try candidate.validate()
+        return Target(host: candidate.host, port: candidate.port, pin: pin, name: name)
+    }
+    public func verified(host:String,port:Int) async throws -> Target {
+        let replacement=Target(host:host,port:port,pin:pin,name:name)
+        let client=try Client(replacement)
+        defer {client.close()}
+        let result=try await client.command("hello")
+        guard result["permissions"] is [String] else {throw BridgeError.invalid}
+        return replacement
+    }
     public func validate() throws {
         let octets = host.components(separatedBy:".").compactMap(UInt8.init)
         guard octets.count == 4, octets.map({String($0)}).joined(separator:".")==host,
@@ -50,7 +70,10 @@ public struct Client {
               let expiry = invitation["expires"] as? Double, expiry>Date().timeIntervalSince1970*1000 else { throw BridgeError.invalid }
         let client = try Client(target)
         defer {client.close()}
-        _ = try await client.command("pair",["token":token,"name":name])
+        let response = try await client.command("pair",["token":token,"name":name])
+        guard response["permissions"] is [String], expiry > Date().timeIntervalSince1970 * 1000
+        else { throw DeliveryFailure.invalid }
+        try Task.checkCancellation()
         return target
     }
     func post(_ route:String,_ payload:[String:Any],_ binary:Data?=nil) async throws -> Data {
@@ -67,11 +90,16 @@ public struct Client {
             result.append(byte)
         }
         if !success {
-            if let payload = try? JSONSerialization.jsonObject(with:result) as? [String:Any],
-               let code = payload["error"] as? String, let failure = RemoteFailure(rawValue:code) {
-                throw failure
-            }
-            throw BridgeError.denied
+            guard let response = try? JSONSerialization.jsonObject(with:result) as? [String:Any],
+                  response["v"] as? Int == 1, let code=response["error"] as? String else { throw DeliveryFailure.invalid }
+            if code == "CANCELLED" { throw DeliveryFailure.cancelled }
+            if code == "BUSY" && (route == "offer" || route.hasPrefix("chunk/")) { throw DeliveryFailure.busy }
+            if code == "OFFSET" { throw DeliveryFailure.offline }
+            if code == "UNAVAILABLE" { throw DeliveryFailure.offline }
+            if let failure=RemoteFailure(rawValue:code) {throw failure}
+            if code=="DENIED" && payload["kind"] as? String == "clipboard" {throw DeliveryFailure.clipboardPermission}
+            if let failure=DeliveryFailure(rawValue:code) {throw failure}
+            throw DeliveryFailure.invalid
         }
         return result
     }
@@ -84,34 +112,16 @@ public struct Client {
         let response = try await command("poll")
         return try JSONDecoder().decode([Offer].self,from:JSONSerialization.data(withJSONObject:response["items"] ?? []))
     }
-    public func send(_ file:URL,kind:String,id:String,progress:@escaping (Double)->Void) async throws {
-        let reader = try FileHandle(forReadingFrom:file)
-        defer {try? reader.close()}
-        var hash = SHA256()
-        while let chunk = try reader.read(upToCount:262144), !chunk.isEmpty { hash.update(data:chunk) }
-        let size = Int(try reader.offset())
-        let sum = hex(hash.finalize())
-        let message:[String:Any] = ["id":id,"name":file.lastPathComponent,"size":size,"sha":sum,"kind":kind]
-        var response = try await command("offer",message)
-        while ["paused","pending","verifying"].contains(response["status"] as? String ?? ""){
-            try await Task.sleep(for:.seconds(1))
-            response = try await command("offer",message)
-        }
-        while response["status"] as? String == "receiving" {
-            try Task.checkCancellation()
-            guard let at = response["offset"] as? Int, at>=0, at<=size else { throw BridgeError.invalid }
-            try reader.seek(toOffset:UInt64(at))
-            let bytes = try reader.read(upToCount:min(size-at,262144)) ?? Data()
-            guard bytes.count == min(size-at,262144) else {throw BridgeError.interrupted}
-            response = try await command("chunk/\(id)/\(at)",[:],bytes)
-            progress(Double(at+bytes.count)/Double(max(1,size)))
-        }
-        guard response["status"] as? String == "done",response["sha"] as? String == sum,response["offset"] as? Int == size else {throw BridgeError.interrupted}
+    public func send(_ file:URL,kind:String,id:String,expected:String?=nil,folder:String?=nil,relative:String?=nil,progress:@escaping (Double)->Void) async throws {
+        try await OutgoingTransfer(pin:target.pin, exchange:command).send(file, kind:kind, id:id,
+            expected:expected, folder:folder, relative:relative, progress:progress)
     }
     public func receive(_ item:Offer) async throws -> URL {
         try BridgePath.validate(item.name, single: true)
         guard UUID(uuidString:item.id) != nil,!item.name.isEmpty,item.name == (item.name as NSString).lastPathComponent,
               !item.name.hasPrefix("."),!item.name.contains("\\"),item.size>=0,item.size<=17179869184 else {throw BridgeError.invalid}
+        guard ["file","clipboard","link"].contains(item.kind),item.kind != "clipboard" || item.size<=20971520,
+              item.kind != "link" || item.size<=8192 else {throw DeliveryFailure.tooLarge}
         let dir = URL.documentsDirectory.appending(path:item.id,directoryHint:.isDirectory)
         let fileManager = FileManager.default
         try fileManager.createDirectory(at:dir,withIntermediateDirectories:true)
@@ -135,8 +145,10 @@ public struct Client {
         var hash = SHA256()
         while let chunk = try reader.read(upToCount:262144), !chunk.isEmpty {hash.update(data:chunk)}
         guard try reader.offset() == UInt64(item.size),hex(hash.finalize()) == item.sha else {throw BridgeError.invalid}
+        if item.kind=="clipboard" && item.name.lowercased().hasSuffix(".png") {try ClipboardImage.validate(source)}
         if source == partialFile { try fileManager.moveItem(at:partialFile,to:output) }
-        _ = try await command("receipt/"+item.id,["sha":item.sha,"size":item.size])
+        let receipt = try await command("receipt/"+item.id,["sha":item.sha,"size":item.size])
+        guard receipt["status"] as? String=="done", receipt["sha"] as? String==item.sha else {throw BridgeError.interrupted}
         return output
     }
 }
@@ -160,11 +172,21 @@ public enum SharedQueue {
         return dir
     }
     public static func add(_ source:URL,kind:String) throws -> URL {
-        let dir = try folder().appending(path:UUID().uuidString.lowercased()+"_"+kind,directoryHint:.isDirectory)
+        guard ["file","link","clipboard"].contains(kind),!source.lastPathComponent.hasPrefix(".") else {throw DeliveryFailure.invalid}
+        if kind=="clipboard"{
+            let bytes=try source.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max
+            guard bytes<=20971520 else {throw DeliveryFailure.tooLarge}
+            if source.pathExtension.lowercased()=="png" {try ClipboardImage.validate(source)}
+            else if source.pathExtension.lowercased() != "txt" {throw DeliveryFailure.invalid}
+        }
+        let token=UUID().uuidString.lowercased()
+        let dir = try folder().appending(path:token+"_"+kind,directoryHint:.isDirectory)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         let file = dir.appending(path:source.lastPathComponent)
         try FileManager.default.copyItem(at:source,to:file)
         try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:file.path)
+        let device = try? lastDevice()
+        try QueueEntry(id:token,pin:device?.pin,filename:file.lastPathComponent,kind:kind).write(file)
         try Data().write(to:dir.appending(path:".ready"),options:.atomic)
         return file
     }
@@ -172,7 +194,13 @@ public enum SharedQueue {
         let fileManager=FileManager.default
         return try fileManager.contentsOfDirectory(at:folder(),includingPropertiesForKeys:nil,options:.skipsHiddenFiles).compactMap { dir in
             guard fileManager.fileExists(atPath:dir.appending(path:".ready").path) else {return nil}
-            return try fileManager.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil,options:.skipsHiddenFiles).first
+            let payloads=try fileManager.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.isRegularFileKey],options:.skipsHiddenFiles)
+            for file in payloads {
+                guard let entry=try? QueueEntry.read(file), entry.result != "done",
+                      (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else {continue}
+                return file
+            }
+            return nil
         }
     }
 }

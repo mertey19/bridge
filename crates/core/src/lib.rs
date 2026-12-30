@@ -16,6 +16,9 @@ pub fn validate_command(request: &Value) -> Result<(), String> {
             | "openLink"
             | "discard"
             | "copy"
+            | "save"
+            | "recovery"
+            | "refresh"
             | "stop"
             | "control"
             | "monitor"
@@ -37,8 +40,10 @@ pub fn validate_command(request: &Value) -> Result<(), String> {
     if request.to_string().len() > 16384 {
         return Err("TOO_LARGE".into());
     }
-    if matches!(action, "dropped" | "pick" | "text" | "playback" | "monitor")
-        && request.get("pin").is_none()
+    if matches!(
+        action,
+        "dropped" | "pick" | "text" | "playback" | "monitor" | "refresh"
+    ) && request.get("pin").is_none()
     {
         return Err("IDENTITY".into());
     }

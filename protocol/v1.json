@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "clipboard": { "maxBytes": 20971520, "maxPixels": 36000000 },
   "chunk": 262144,
   "batch": 4194304,
   "maxFile": 17179869184,

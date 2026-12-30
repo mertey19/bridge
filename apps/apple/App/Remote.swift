@@ -6,6 +6,7 @@ struct SystemMonitorView:View {
     @ObservedObject var model:BridgeModel
     @State var reading:[String:Any]=[:]
     @State var live=false
+    @State private var status = ""
     @Environment(\.scenePhase) var scene
     func display(_ metric:String)->String{
         guard let value=reading[metric] as? Double,live else {return "—"}
@@ -29,28 +30,46 @@ struct SystemMonitorView:View {
     var body:some View {
         List {
             Section {
-            Label(model.target?.name ?? String(localized:"Bir cihaz seç"),systemImage:"desktopcomputer").font(.headline)
-            Text(live ? String(localized:"Canlı"):String(localized:"Bağlantı veya izleme izni gerekli")).foregroundStyle(live ? Color.green : Color.secondary)
+            Label(model.target?.name ?? String(localized:"Choose a device"),systemImage:"desktopcomputer").font(.headline)
+            Text(live ? String(localized:"Live"):status).foregroundStyle(live ? Color.green : Color.secondary)
             if let at=reading["at"] as? Double {Text(Date(timeIntervalSince1970:at/1000),style:.time)}
             }
-            Section("Sistem") {
+            Section("System") {
                 usage("cpu")
                 usage("ram",total:"ramTotal")
                 usage("disk",total:"diskTotal")
             }
-            Section("Sensörler") {
-            LabeledContent("GPU",value:live ? ((reading["gpu"] as? Double).map{String(format:"%.1f %%",$0)} ?? (reading["gpuStatus"] as? String == "permission" ? String(localized:"İzin gerekli"):String(localized:"Desteklenmiyor"))):"—")
-            LabeledContent(String(localized:"Sıcaklık"),value:String(localized:"Desteklenmiyor"))
+            Section("Sensors") {
+            LabeledContent("GPU",value:live ? ((reading["gpu"] as? Double).map{String(format:"%.1f %%",$0)} ?? (reading["gpuStatus"] as? String == "permission" ? String(localized:"Permission required"):String(localized:"Unsupported"))):"—")
+            LabeledContent(String(localized:"Temperature"),value:String(localized:"Unsupported"))
             }
             Text(reading["source"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
-        }.navigationTitle("İzle").task(id:model.target?.pin){
-            live=false
-            guard let client=try? model.client() else {return}
-            defer {client.close()}
+        }.navigationTitle("Monitor").task(id:model.target){
+            live = false
+            reading = [:]
+            status = String(localized:"Check the connection and monitoring permission")
+            guard let client = try? model.client() else { return }
+            defer { client.close() }
             while !Task.isCancelled {
-                if scene == .active,let response=try? await client.command("monitor"), !Task.isCancelled, scene == .active {
-                    reading=response;live=true
-                }else{live=false}
+                if scene == .active {
+                    do {
+                        let response = try await client.command("monitor")
+                        guard !Task.isCancelled, client.target == model.target else { return }
+                        if scene == .active, let at = response["at"] as? Double,
+                           abs(Date().timeIntervalSince1970 * 1000 - at) <= 15000 {
+                            reading = response
+                            live = true
+                        } else {
+                            live = false
+                            status = String(localized:"Reading out of date")
+                        }
+                    } catch {
+                        guard !Task.isCancelled, client.target == model.target else { return }
+                        live = false
+                        status = (error as? DeliveryFailure) == .permission
+                            ? String(localized:"Permission required") : String(localized:"Offline")
+                    }
+                } else { live = false }
                 try? await Task.sleep(for:.seconds(2))
             }
         }
@@ -60,6 +79,7 @@ struct RemoteControlView:View {
     @ObservedObject var model:BridgeModel
     @State var mode="media",label="",text="",session=""
     @State var active=false,drag=false,connected=false,canSeek=false
+    @State private var textOnly = false
     @State private var start:Date?
     @State private var slideNumber:Int?
     @State private var blackScreen=false
@@ -91,7 +111,7 @@ struct RemoteControlView:View {
             defer {client.close();if group != "input" {playbackBusy=false};if motion {motionPending=false}}
             do {
                 let response=try await client.command(group,payload)
-                guard group==mode, client.target.pin==model.target?.pin, currentSession==session else {return}
+                guard group==mode, client.target==model.target, currentSession==session else {return}
                 connected=true
                 if group=="media", let player=response["player"] as? String {
                     playerKey=player
@@ -105,32 +125,32 @@ struct RemoteControlView:View {
                     if op=="exit" {start=nil;slideNumber=nil}
                     if slideFeedback && ["next","previous"].contains(op) {feedbackCount += 1}
                 }
-                if op=="request" {session=id}
+                if op=="request" {session=id; textOnly=response["textOnly"] as? Bool ?? false}
                 if op=="start" {start=Date()}
-                if op=="stop" {active=false;session="";drag=false;connected=false;label=String(localized:"Durduruldu");return}
+                if op=="stop" {active=false;session="";drag=false;connected=false;label=String(localized:"Stopped");return}
                 if let status=response["status"] as? String {
-                    active=status=="active";label=active ? String(localized:"Etkin"):String(localized:"Onay bekleniyor")
+                    active=status=="active";label=active ? String(localized:"Active"):String(localized:"Awaiting approval")
                 }else if let volume=response["volume"] as? Int {
-                    label=String(localized:"Ses")+" \(volume)%"+(response["muted"] as? Bool == true ? " · "+String(localized:"Sessiz"):"")
+                    label=String(localized:"Volume")+" \(volume)%"+(response["muted"] as? Bool == true ? " · "+String(localized:"Muted"):"")
                 }else {
                     label=[response["name"],response["state"],response["title"]].compactMap{$0 as? String}.joined(separator:" · ")
                     canSeek=response["canSeek"] as? Bool ?? false
                     if let time=response["position"] as? Double,let duration=response["duration"] as? Double,duration>0{label += " \(Int(time)) / \(Int(duration)) s"}
                 }
             } catch let reason as RemoteFailure {
-                guard group==mode, client.target.pin==model.target?.pin, currentSession==session else {return}
+                guard group==mode, client.target==model.target, currentSession==session else {return}
                 connected=false
                 switch reason {
-                case .focus: label=String(localized:"Sunum duraklatıldı. Bilgisayarda slayt gösterisini öne getir.")
-                case .noTarget: playerKey=nil;label=group=="media" ? String(localized:"Etkin oynatıcı bulunamadı.") : String(localized:"Açık bir sunum seç.")
-                case .unsupported: label=String(localized:"Bu işlem desteklenmiyor.")
-                case .busy: label=String(localized:"Önceki komut işleniyor.")
-                case .expired: label=String(localized:"Komutun süresi doldu.")
+                case .focus: label=String(localized:"Presentation paused. Bring the slide show to the foreground on your computer.")
+                case .noTarget: playerKey=nil;label=group=="media" ? String(localized:"No active player found.") : String(localized:"Choose an open presentation.")
+                case .unsupported: label=String(localized:"This action is unavailable.")
+                case .busy: label=String(localized:"The previous command is still running.")
+                case .expired: label=String(localized:"The command expired.")
                 }
                 if group=="input" {active=false;session=""}
             }catch {
-                guard group==mode, client.target.pin==model.target?.pin, currentSession==session else {return}
-                connected=false;label=String(localized:"Hedefi, bağlantıyı ve izni kontrol et.")
+                guard group==mode, client.target==model.target, currentSession==session else {return}
+                connected=false;label=String(localized:"Check the device, connection and permission.")
                 if op=="heartbeat" || op=="stop"{active=false;session=""}
             }
         }
@@ -138,94 +158,100 @@ struct RemoteControlView:View {
     var body:some View {
         ScrollView {
             VStack(spacing:16){
-                Picker("Kumanda",selection:$mode){
-                    Text("Medya").tag("media");Text("Sunum").tag("presentation");Text("Giriş").tag("input")
+                Picker("Remote",selection:$mode){
+                    Text("Media").tag("media");Text("Presentation").tag("presentation");Text("Input").tag("input")
                 }.pickerStyle(.segmented).disabled(!session.isEmpty)
                 HStack(spacing:14) {
                     Image(systemName:mode=="presentation" ? "rectangle.on.rectangle" : mode=="media" ? "waveform" : "cursorarrow.motionlines")
                         .font(.title2).frame(width:46,height:46).background(.white.opacity(0.14),in:RoundedRectangle(cornerRadius:14))
                     VStack(alignment:.leading,spacing:5) {
-                        Text(model.target?.name ?? String(localized:"Cihaz seç")).font(.headline)
-                        Text(label.isEmpty ? String(localized:"Komut bekleniyor") : label).font(.subheadline)
-                        if connected {Label("Bağlı",systemImage:"checkmark.circle").font(.caption)}
+                        Text(model.target?.name ?? String(localized:"Select a device")).font(.headline)
+                        Text(label.isEmpty ? String(localized:"Ready for commands") : label).font(.subheadline)
+                        if connected {Label("Connected",systemImage:"checkmark.circle").font(.caption)}
                     }
                     Spacer()
                     if playbackBusy {ProgressView().tint(.white)}
                 }.padding(18).foregroundStyle(.white)
                  .background(LinearGradient(colors:[Color(red:0.09,green:0.19,blue:0.43),.blue],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20))
                 if mode=="input"{
-                    Text("Windows · Yalnızca Not Defteri ön plandayken")
-                    if session.isEmpty {Button("Kontrol iste"){command("request")}}
-                    else {Button("Durdur",role:.destructive){command("stop")}}
-                    if active {
+                    if textOnly && !session.isEmpty {
+                        Text("Mac · Text insertion in TextEdit only. Accessibility permission is required.")
+                    } else {
+                        Text("Windows · Only while Notepad has focus")
+                    }
+                    if session.isEmpty {Button("Request control"){command("request")}}
+                    else {Button("Stop",role:.destructive){command("stop")}}
+                    if active && !textOnly {
                         TouchSurface(sensitivity: CGFloat(sensitivity), send: command)
                             .frame(height:220)
                             .background(Color.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:20))
                             .overlay {
                                 VStack(spacing:10) {
                                     Image(systemName:"hand.draw").font(.largeTitle).foregroundStyle(.blue)
-                                    Text("Dokunmatik yüzey").font(.headline)
-                                    Text("İki parmakla kaydır veya sağ tıkla").font(.caption)
+                                    Text("Trackpad").font(.headline)
+                                    Text("Use two fingers to scroll or tap to right-click").font(.caption)
                                 }.allowsHitTesting(false)
                             }
-                            .accessibilityLabel("Dokunmatik yüzey")
-                        Button("Sol tık"){command("tap")}
-                        Slider(value:$sensitivity,in:0.5...3).accessibilityLabel("Hassasiyet")
+                            .accessibilityLabel("Trackpad")
+                        Button("Left click"){command("tap")}
+                        Slider(value:$sensitivity,in:0.5...3).accessibilityLabel("Sensitivity")
                         HStack{
-                            Button("Sağ tık"){command("right")}
-                            Button(drag ? String(localized:"Bırak"):String(localized:"Tut")){drag.toggle();command(drag ? "down":"up")}
+                            Button("Right click"){command("right")}
+                            Button(drag ? String(localized:"Release"):String(localized:"Hold")){drag.toggle();command(drag ? "down":"up")}
                             Button("↑"){command("scroll",["y":120])}
                             Button("↓"){command("scroll",["y":-120])}
                         }
-                        TextField("Metin",text:$text).textFieldStyle(.roundedBorder)
-                        Button("Yaz"){command("text",["text":text]);text=""}
+                    }
+                    if active {
+                        TextField("Text",text:$text).textFieldStyle(.roundedBorder)
+                        Button("Type"){command("text",["text":text]);text=""}
                     }
                 }else{
                     if mode=="presentation"{
                         HStack {
                             VStack(alignment:.leading) {
-                                Text("Slayt").font(.caption).foregroundStyle(.secondary)
+                                Text("Slide").font(.caption).foregroundStyle(.secondary)
                                 Text(slideNumber.map{String($0)} ?? "—").font(.system(.largeTitle,design:.rounded,weight:.bold))
                             }
                             Spacer()
                             if let start { Text(start,style:.timer).font(.title2.monospacedDigit()) }
                         }.padding(.horizontal)
                         HStack {
-                            Button {command("start")} label:{Label("Başlat",systemImage:"play.fill")}
+                            Button {command("start")} label:{Label("Start",systemImage:"play.fill")}
                             Button {command("black")} label:{Image(systemName:blackScreen ? "sun.max" : "moon.fill")}
-                            .accessibilityLabel(blackScreen ? String(localized:"Ekranı aç"):String(localized:"Karart"))
-                            Button("Çık",role:.destructive){command("exit")}
+                            .accessibilityLabel(blackScreen ? String(localized:"Restore"):String(localized:"Black out"))
+                            Button("Exit",role:.destructive){command("exit")}
                         }
-                        Button("Sunum bilgisini yenile"){command("status")}.buttonStyle(.plain)
-                        Toggle("Slayt geçişinde titreşim",isOn:$slideFeedback).font(.subheadline)
+                        Button("Refresh presentation"){command("status")}.buttonStyle(.plain)
+                        Toggle("Haptics on slide change",isOn:$slideFeedback).font(.subheadline)
                     }else {
-                        Button("Etkin oynatıcı"){command("status")}
-                        Button("Ses düzeyi"){command("volume")}
-                        Button("Oynat / Duraklat"){command("toggle")}.disabled(!canToggle)
+                        Button("Active player"){command("status")}
+                        Button("Volume level"){command("volume")}
+                        Button("Play / Pause"){command("toggle")}.disabled(!canToggle)
                         if canSeek { HStack{Button("−10 s"){command("rewind")};Button("+10 s"){command("forward")}} }
                         HStack {
                             Button {command("quieter")} label:{Image(systemName:"speaker.wave.1")}
-                                .accessibilityLabel("Ses −")
+                                .accessibilityLabel("Volume −")
                             Button {command("mute")} label:{Image(systemName:"speaker.slash")}
-                                .accessibilityLabel("Sesi kapat veya aç")
+                                .accessibilityLabel("Toggle mute")
                             Button {command("louder")} label:{Image(systemName:"speaker.wave.3")}
-                                .accessibilityLabel("Ses +")
+                                .accessibilityLabel("Volume +")
                         }
                     }
                     HStack(spacing:14){
-                        Button {command("previous")} label:{Label("Geri",systemImage:"chevron.left").frame(maxWidth:.infinity,minHeight:60)}
+                        Button {command("previous")} label:{Label("Previous",systemImage:"chevron.left").frame(maxWidth:.infinity,minHeight:60)}
                             .disabled(mode=="media" && !canPrevious)
-                        Button {command("next")} label:{Label("İleri",systemImage:"chevron.right").frame(maxWidth:.infinity,minHeight:60)}
+                        Button {command("next")} label:{Label("Next",systemImage:"chevron.right").frame(maxWidth:.infinity,minHeight:60)}
                             .buttonStyle(.borderedProminent)
                             .disabled(mode=="media" && !canNext)
                     }.disabled(playbackBusy)
                 }
             }.padding().buttonStyle(.bordered).controlSize(.large).disabled(model.target==nil)
-        }.navigationTitle("Kumanda")
+        }.navigationTitle("Remote")
         .sensoryFeedback(.selection,trigger:feedbackCount)
         .onChange(of:session){_,value in if value.isEmpty {drag=false}}
         .onChange(of:mode){_,_ in label="";connected=false;canSeek=false;canPrevious=true;canNext=true;canToggle=true;playerKey=nil}
-        .onChange(of:model.target?.pin){_,_ in label="";connected=false;session="";active=false;slideNumber=nil;start=nil;playerKey=nil;canSeek=false;canPrevious=true;canNext=true;canToggle=true;blackScreen=false;drag=false}
+        .onChange(of:model.target){_,_ in label="";connected=false;session="";active=false;slideNumber=nil;start=nil;playerKey=nil;canSeek=false;canPrevious=true;canNext=true;canToggle=true;blackScreen=false;drag=false}
         .task(id:session){
             while !session.isEmpty && !Task.isCancelled {
                 try? await Task.sleep(for:.seconds(1))

@@ -1,0 +1,214 @@
+Bridge 1.1.1-alpha.1 · Selected output from isolated Windows checks
+Original titles retained for the seven supplied regression tests.
+The final private-station attempt failed before accessing the clipboard.
+
+== 111-verify ==
+✔ B11-01 Yalnızca al modunda eksik dosyayı onayla geri yükle (1577.745ms)
+✔ B11-02 İzin kaldırılıp klasör yeniden seçilince yerel yedeği kurtar (1587.5987ms)
+✔ B11-03 Alıcıda ret kalıcı, yeni kimlikli gönderi yeniden onay bekliyor (1415.1ms)
+✔ B11-04 Alıcıda PNG pano boyutu sınırı (20 MiB) (1.7179ms)
+✔ B11-05 Aynı kimliğe gelen yeni, onaylı davet adresi güncelleyebilmeli (1714.8715ms)
+✔ B11-06 Pano ve bağlantı içeriği temizlenince durum güncellenmeli (1423.9664ms)
+✔ B11-07 İçeriği farklı iki özgün dosyayı eşit sayma (1410.3662ms)
+✔ B11-01 receive only: restore a missing local file after approval (1266.4359ms)
+✔ B11-02 restore old local version after reselecting the folder (1357.7028ms)
+✔ B11-03 receiver keeps denial final, a new offer needs fresh approval (1237.424ms)
+✔ B11-04 refuse damaged PNG before publication, even with the right digest (1205.8924ms)
+✔ B11-05 changing address requires the original peer, preserves grants and never re-adds a forgotten peer (2130.8914ms)
+✔ B11-06 a failed paste retains bytes, a successful paste consumes only once and restart expires actions (1498.6501ms)
+✔ B11-06 links retain query and fragment on retry, open once, and respect revocation (1332.5246ms)
+✔ B11-07 three more syncs do not copy conflicts or overwrite the common digest (1603.8604ms)
+✔ F08 a mobile folder proposal needs two permissions, review and an unchanged two-way share (1287.5162ms)
+✔ B11-01 review missing files by direction and invalidate a failed plan (2063.0596ms)
+✔ React desktop · pairing, PDF batch, search, link rejection, stale monitor, revocation (25159.4856ms)
+ℹ Turkish and English, keyboard, long names, reduced motion, 320/375/812/960 px, Chromium DPR 1.5.
+✔ Bonjour announcement contains only discovery metadata (2.0879ms)
+  ✔ automatic acceptance is per peer, inbox and file permission (110.4291ms)
+  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (121.3383ms)
+  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (87.9849ms)
+  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (40.6554ms)
+  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (286.5627ms)
+  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (394.0308ms)
+  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (241.0785ms)
+  ✔ folder blocks reject traversal, absolute paths, aliases, device names and junctions (111.9621ms)
+  ✔ unauthorized and expired commands, no desktop input generated (82.808ms)
+  ✔ space limit, changed source, pause and resume (34.3683ms)
+  ✔ oversized and invalid operations rejected (16.1897ms)
+✔ live socket features (2986.7355ms)
+✔ version mismatch, null, malformed JSON and shared protocol fixture (1.5269ms)
+✔ Windows device names, alternate streams, path traversal and bidi (1.2352ms)
+✔ URL retains queries and fragments, blocks non-web schemes and credentials (0.6071ms)
+✔ normalization collision, junction and migration persistence (42.9106ms)
+✔ Apple app and share extension · Turkish and English resources match (10.9833ms)
+ℹ 147 matching translation keys. Resource check only.
+✔ Desktop and mobile web start in English and the Windows installer uses English (1.3165ms)
+✔ B11-01 reject, stale source, concurrent destination and three empty passes (1693.0042ms)
+✔ B11-02 offline restore after permission keeps original, third version and access state (1788.1889ms)
+✔ B11-02 offline restore after folder keeps original, third version and access state (1797.5685ms)
+✔ B11-02 offline restore after forget keeps original, third version and access state (1755.8805ms)
+✔ B11-02 offline restore after offline keeps original, third version and access state (1772.0946ms)
+✔ B11-07 preserve a visible conflict through restart and resolve in order 0 (2724.435ms)
+✔ B11-07 preserve a visible conflict through restart and resolve in order 1 (2583.3849ms)
+✔ B11-07 old false common hash cannot hide divergent originals (1376.1784ms)
+✔ B11-05 pending and refusal preserve the old endpoint before a verified update (1405.5635ms)
+✔ B11-05 approval never binds an existing identity to the wrong listener (1076.7422ms)
+✔ B11-05 virtual LAN address change verifies TLS, including reuse by a namesake (1614.9307ms)
+✔ B11-05 forgetting while the new invitation is pending cannot restore access (1161.3093ms)
+✔ Windows setup payload and loopback launch (1242.9079ms)
+✔ independent peers · TLS 1.3 · offline loopback (18126.2433ms)
+ℹ {"sourceHash":"aa2613e98cca91b60bd9d9678e1ea90a2cd9ea854d5375c21760eada1747840b","receiverHash":"aa2613e98cca91b60bd9d9678e1ea90a2cd9ea854d5375c21760eada1747840b","blockBytes":4194304,"senderPeakRSS":156655616,"firstReceiverPeakRSS":138899456,"restartedReceiverPeakRSS":160665600}
+ℹ resume 536870912+536870912=1073741824 B, 11738 ms incl. crash/restart, SHA256 aa2613e98cca91b60bd9d9678e1ea90a2cd9ea854d5375c21760eada1747840b
+ℹ Revoked peer denied, previous PDF unchanged
+✔ B11-02 restart after beforeMove preserves both files exactly once (500.4967ms)
+✔ B11-02 restart after afterRename preserves both files exactly once (486.3417ms)
+✔ B11-02 restart after moved preserves both files exactly once (2725.4256ms)
+✔ B11-02 restart after linked preserves both files exactly once (434.3857ms)
+✔ B11-02 restart after beforeCommit preserves both files exactly once (416.0383ms)
+✔ B11-02 restart after afterCommit preserves both files exactly once (406.7211ms)
+✔ upgrade interruption and ENOSPC roll back without widening any grant (271.4533ms)
+✔ B11-04 independent byte and pixel ceilings and a real PNG (11.0703ms)
+✔ 001.sql fixture keeps legacy undo, permissions and partial transfer during upgrade (78.378ms)
+✔ 1.0 ↔ 1.1 mixed peers, WAL snapshot, pending bytes, undo and two restarts (3392.6777ms)
+✔ trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut (713.9295ms)
+ℹ tests 62
+ℹ pass 62
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+test tests::reads_shared_offer_fixture ... ok
+test tests::rejects_unbounded_operations ... ok
+== 111-repeat-1 ==
+✔ B11-01 Yalnızca al modunda eksik dosyayı onayla geri yükle (1353.7102ms)
+✔ B11-02 İzin kaldırılıp klasör yeniden seçilince yerel yedeği kurtar (1081.3087ms)
+✔ B11-03 Alıcıda ret kalıcı, yeni kimlikli gönderi yeniden onay bekliyor (1687.7183ms)
+✔ B11-04 Alıcıda PNG pano boyutu sınırı (20 MiB) (1.3917ms)
+✔ B11-05 Aynı kimliğe gelen yeni, onaylı davet adresi güncelleyebilmeli (2130.2365ms)
+✔ B11-06 Pano ve bağlantı içeriği temizlenince durum güncellenmeli (1718.3073ms)
+✔ B11-07 İçeriği farklı iki özgün dosyayı eşit sayma (1702.8565ms)
+✔ B11-02 restart after beforeMove preserves both files exactly once (543.35ms)
+✔ B11-02 restart after afterRename preserves both files exactly once (481.5597ms)
+✔ B11-02 restart after moved preserves both files exactly once (505.2254ms)
+✔ B11-02 restart after linked preserves both files exactly once (431.6681ms)
+✔ B11-02 restart after beforeCommit preserves both files exactly once (418.8351ms)
+✔ B11-02 restart after afterCommit preserves both files exactly once (438.0939ms)
+✔ upgrade interruption and ENOSPC roll back without widening any grant (274.5905ms)
+ℹ tests 14
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-repeat-2 ==
+✔ B11-01 Yalnızca al modunda eksik dosyayı onayla geri yükle (1654.6451ms)
+✔ B11-02 İzin kaldırılıp klasör yeniden seçilince yerel yedeği kurtar (1567.1008ms)
+✔ B11-03 Alıcıda ret kalıcı, yeni kimlikli gönderi yeniden onay bekliyor (1617.104ms)
+✔ B11-04 Alıcıda PNG pano boyutu sınırı (20 MiB) (1.5031ms)
+✔ B11-05 Aynı kimliğe gelen yeni, onaylı davet adresi güncelleyebilmeli (1908.4155ms)
+✔ B11-06 Pano ve bağlantı içeriği temizlenince durum güncellenmeli (1758.5403ms)
+✔ B11-07 İçeriği farklı iki özgün dosyayı eşit sayma (1817.9456ms)
+✔ B11-02 restart after beforeMove preserves both files exactly once (562.5326ms)
+✔ B11-02 restart after afterRename preserves both files exactly once (539.8558ms)
+✔ B11-02 restart after moved preserves both files exactly once (505.2293ms)
+✔ B11-02 restart after linked preserves both files exactly once (497.0954ms)
+✔ B11-02 restart after beforeCommit preserves both files exactly once (455.727ms)
+✔ B11-02 restart after afterCommit preserves both files exactly once (448.7669ms)
+✔ upgrade interruption and ENOSPC roll back without widening any grant (363.2939ms)
+ℹ tests 14
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-repeat-3 ==
+✔ B11-01 Yalnızca al modunda eksik dosyayı onayla geri yükle (2078.6078ms)
+✔ B11-02 İzin kaldırılıp klasör yeniden seçilince yerel yedeği kurtar (1673.3801ms)
+✔ B11-03 Alıcıda ret kalıcı, yeni kimlikli gönderi yeniden onay bekliyor (1744.5198ms)
+✔ B11-04 Alıcıda PNG pano boyutu sınırı (20 MiB) (1.4396ms)
+✔ B11-05 Aynı kimliğe gelen yeni, onaylı davet adresi güncelleyebilmeli (2299.7373ms)
+✔ B11-06 Pano ve bağlantı içeriği temizlenince durum güncellenmeli (1387.3674ms)
+✔ B11-07 İçeriği farklı iki özgün dosyayı eşit sayma (1344.4319ms)
+✔ B11-02 restart after beforeMove preserves both files exactly once (381.7769ms)
+✔ B11-02 restart after afterRename preserves both files exactly once (407.5154ms)
+✔ B11-02 restart after moved preserves both files exactly once (402.7961ms)
+✔ B11-02 restart after linked preserves both files exactly once (360.8998ms)
+✔ B11-02 restart after beforeCommit preserves both files exactly once (328.2177ms)
+✔ B11-02 restart after afterCommit preserves both files exactly once (311.4257ms)
+✔ upgrade interruption and ENOSPC roll back without widening any grant (209.2312ms)
+ℹ tests 14
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-peers ==
+✔ independent peers · TLS 1.3 · offline loopback (3469.249ms)
+ℹ {"sourceHash":"8882abe7c0feec3b188b007f8d0803a7cc04ebad6db76d0d56e1a0f381288888","receiverHash":"8882abe7c0feec3b188b007f8d0803a7cc04ebad6db76d0d56e1a0f381288888","blockBytes":4194304,"senderPeakRSS":103079936,"firstReceiverPeakRSS":88621056,"restartedReceiverPeakRSS":83275776}
+ℹ resume 4194304+4194347=8388651 B, 745 ms incl. crash/restart, SHA256 8882abe7c0feec3b188b007f8d0803a7cc04ebad6db76d0d56e1a0f381288888
+ℹ Revoked peer denied, previous PDF unchanged
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-native-en ==
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit (19251.2903ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-portable-en ==
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit (18501.253ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.
+✔ Windows package · two complete launches preserve identity and inbox (5490.6582ms)
+ℹ tests 2
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-nsis-en ==
+Verified English NSIS resources and 41 payload files.
+Payload extracted only. Installation, shortcuts and registry were not exercised.
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit (19696.1473ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.
+✔ Windows package · two complete launches preserve identity and inbox (5259.7791ms)
+ℹ tests 2
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-slides ==
+Foreground confirmed: PowerPoint
+PowerPoint over TLS: action=start slide=1 black=False replayRejected=True error=
+Foreground confirmed: slide show
+Foreground confirmed: before next
+PowerPoint over TLS: action=next slide=2 black=False replayRejected=True error=
+Foreground confirmed: before previous
+PowerPoint over TLS: action=previous slide=1 black=False replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=True replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=False replayRejected=True error=
+Foreground confirmed: test editor
+PowerPoint over TLS: action=next slide= black= replayRejected= error=FOCUS
+Foreground confirmed: exit
+Foreground confirmed: before exit
+PowerPoint over TLS: action=exit slide= black= replayRejected=True error=
+Verified actual slide indexes 1 to 2 to 1, focus rejection, exit.
+== 111-media ==
+✔ Windows media session over TLS · pause, replay rejection and resume (10572.159ms)
+ℹ A real isolated Chromium session paused once and resumed. System volume read only.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-control ==
+✔ Windows control helper · local approval, heartbeat loss, stale session and revocation (6607.6706ms)
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+== 111-memory ==
+Pass: WinForms DataObject UnicodeText, bitmap dimensions, opaque pixel, original PNG bytes. No OS clipboard access.
+== 111-station ==
+CreateWindowStation error 5

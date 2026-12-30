@@ -1,27 +1,20 @@
-# Bridge 1.0 alfa
+# Bridge 1.1.1-alpha.1
 
-Windows x64 üzerinde Rust/Tauri masaüstü uygulaması, tarayıcı arayüzü ve Node.js yerel hizmeti çalışıyor. İlk eşleştirmeden cihazı unutmaya kadar doğrulanan akışlar [test kaydında](VERIFICATION.md). İki ayrı kimlik aynı bilgisayardaki IPv4 loopback üzerinden haberleşti.
+**Local preview for Windows x64.** The desktop, web companion, installer text, screenshots and guides use English. New desktop profiles default to English. Saved language choices and optional Turkish translations remain available. English is the Apple development language and fallback.
 
-## Son Windows koşusu
+[Windows results](checks/windows-1.1.1.txt) · [Platform matrix](VERIFICATION.md) · [Maintenance notes](BRIDGE-1.1.1-STATUS.md) · [Upgrade guide](RELEASE-1.1.1.md)
 
-- `scripts/verify.ps1 -Large -Native` ile TypeScript, ESLint, üretim paketi, Rust biçimi, Clippy, testler ve release derlemesi geçti. Ardından taşınabilir ZIP’ten açılan `bridge.exe` iki yönlü TLS aktarımını, klasör önizlemesini, kumanda izinlerinin değişimini ve tam çıkışı tamamladı. [Windows koşusu](checks/windows.txt).
-- [Cihazlar](images/bridge.png) ekranında hedef, yetkiler, dosya bırakma alanı ve geçmiş birlikte görünüyor. `apps/desktop/src` altında çizimler, açık ve koyu tema, dar pencere düzeni, aktarım araması ve yön filtresi yer alıyor.
-- `crates/platform/Presentation.cs` PowerPoint’e COM üzerinden erişiyor. `scripts/test-presentation.ps1` gerçek gösteride 1 → 2 → 1, karartma, geri açma, editör odağında ret ve çıkışı doğruladı. Ön plan kısıtı nedeniyle test sunusu başlangıçta elle öne getirildi.
-- `tests/media.e2e.mjs` yalıtılmış bir Chrome oynatıcısının duraklatılıp sürdürülmesini ve aynı komutun ikinci kez yürütülmemesini doğruladı. Ses düzeyi ve sessiz durumu okundu. Sistem sesi değiştirilmedi.
+## Verified on Windows
 
-## Aktarım ve kurtarma
+- The complete suite passed 62 Node tests with zero skipped and two Rust unit tests. Type checking, ESLint, the production UI, C# helpers, rustfmt, Clippy and release compilation passed. All seven supplied cases and the interruption suite passed three consecutive runs.
+- Separate temporary Windows profiles communicated over loopback. The receiver restarted at 512 MiB during a 1 GiB transfer. Only the remaining 512 MiB crossed the connection. Both digests matched. The mixed-version check used real 1.0 code, retained grants and incomplete work, made a consistent database snapshot and opened a separate rollback copy.
+- The [native UI](images/bridge.png) transferred a PDF and Unicode text. [Folder preview](images/folder.png) left the destination untouched until approval. [Local recovery](images/recovery.png) preserved both versions after removing the pairing. Unresolved conflicts remain visible across restarts without multiplying copies.
+- A three-slide PowerPoint deck moved from slide 1 to 2 and back, blacked out, returned, rejected a command while the test editor was active and exited. A dedicated Chrome player paused and resumed. Duplicate commands were rejected. System volume was read only.
+- Windows clipboard formats passed in memory. The input helper rejected unauthorized, stale and revoked sessions and stopped after losing heartbeats. No real keyboard input was generated.
 
-İlk büyük dosya testi 180 saniyelik sınıra takıldı. Sınırı değiştirmeden, iki uç destekliyorsa tek istekte 4 MiB taşıyacak şekilde aktarım güncellendi. Eski istemciler 256 KiB kullanmaya devam ediyor. Son 1 GiB koşusunda alıcı 512 MiB konumunda sonlandırıldı. Alıcı yeniden başladığında kalan 512 MiB gönderildi. Kaynak ve hedef dosya özetleri aynı çıktı.
+## Outstanding checks
 
-Klasör karşılaştırması ortak sürümü içerik özetinden tanır. Yerel dosya izleyicisi değişiklik bildirir. İki dakikalık kontrol kaçırılan bildirimleri telafi eder. Yazma için önizleme ve onay gerekir. Her iki uçta değişiklik varsa ayrı kopya oluşturulur. Silme yayılımı varsayılan olarak kapalıdır.
-
-## Platform sınırları
-
-- Windows giriş yardımcısı yalnızca onaylı oturumda ön plandaki Not Defteri ile sınırlı. Deneyde gerçek giriş gönderilmedi. Bağlantı kaybı ve izin iptali doğrulandı.
-- Özel Windows pano oturumu oluşturulamadı. Unicode metin ve PNG biçimleri bellek içinde sınandı. Paint ve Word’e yapıştırma doğrulanmadı.
-- `scripts/test-clipboard.ps1` özel istasyon oluşturulurken Windows erişim hatası 5 veriyor. Sonraki adım, ayrı bir Windows test hesabında gerçek uygulamalara yapıştırmayı doğrulamak.
-- Apple kaynaklarında `Bridge.swift`, `Remote.swift` ve `TouchSurface.swift` ile hedef seçimi, iPad liste görünümü ve iki parmakla kaydırma eklendi. Türkçe ve İngilizce kaynakları karşılaştıran test geçti. Swift derlemesi ve dokunma davranışı doğrulanmadı.
-- Mobil klasör alımı için erişim kapsamı, önizleme ve ayrı kopya desteği kaynakta var. iOS üzerinden çift yönlü klasör eşitleme ve arka plan görevleri eksik.
-- macOS, iOS ve iPadOS derlemeleri için Mac ve Xcode gerekli. Fiziksel ağ, uyku, IP değişimi ve imzalı dağıtım sınanmadı.
-
-İmzasız Windows kurulum ve taşınabilir paketleri yerel olarak üretildi. Paketler, ham test günlükleri, geçici profiller ve imzalama bilgileri kaynak deposunun dışında tutulur.
+- The private clipboard station failed with Windows error 5 before clipboard access. The complete iPhone → Share → Windows → Ctrl+V → PDF return flow remains unverified. [Device test plan](DEMO.md)
+- The Mac desktop, Keynote, TextEdit, SwiftUI client, Share extension, iOS simulator and physical iPhone and iPad builds need Xcode and corresponding hardware. Camera, document scanning, actual input, screen locking, background refresh, Safari and Shortcuts have no device result.
+- Reconnection used real local TLS with alternate ports and test-only address mapping. Wi-Fi roaming, multicast delivery, sleep and a LAN without internet access remain untested.
+- Windows packages are unsigned. Installation, upgrade and removal through NSIS still require a disposable Windows environment. See [Bridge checks](https://github.com/mertey19/bridge/actions/workflows/bridge.yml) for CI results by commit. This preview has no public release or store submission.

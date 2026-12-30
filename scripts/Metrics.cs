@@ -29,6 +29,9 @@ class Metrics
         Console.WriteLine((100 * (1.0 - (double)(i2 - i) / (k2 - k + u2 - u)))
                               .ToString(System.Globalization.CultureInfo.InvariantCulture));
         Console.WriteLine(mem.total - mem.free);
+        var volume = new System.IO.DriveInfo(System.IO.Path.GetPathRoot(Environment.CurrentDirectory));
+        Console.WriteLine(volume.TotalSize - volume.TotalFreeSpace);
+        Console.WriteLine(volume.TotalSize);
         return 0;
     }
 }

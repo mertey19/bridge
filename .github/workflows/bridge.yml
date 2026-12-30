@@ -1,9 +1,31 @@
-name: Bridge local checks
-on: [workflow_dispatch]
+name: Bridge checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Checks to run
+        type: choice
+        options: [all, desktop, apple, clipboard]
+        default: all
 permissions:
   contents: read
 jobs:
+  clipboard:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'clipboard'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/test-clipboard.ps1 -Memory
+      - run: ./scripts/test-clipboard.ps1 -HostedRunner
+        env:
+          BRIDGE_RUNNER: ${{ runner.environment }}
   desktop:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'desktop'
+    env:
+      BRIDGE_LARGE: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && '1' || '0' }}
     strategy:
       fail-fast: false
       matrix:
@@ -11,6 +33,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.18.0
@@ -19,16 +44,61 @@ jobs:
         run: ./scripts/verify.ps1
       - if: runner.os == 'macOS'
         run: bash scripts/verify.sh
-      - run: cargo test --workspace
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo build --release
+      - name: Check all seven maintenance cases
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p .build
+          node --test --test-reporter=tap tests/Bridge-1.1-regresyon.test.mjs | tee .build/maintenance.tap
+          grep -Eq '^# pass 7[[:space:]]*$' .build/maintenance.tap
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo build --release --locked
       - run: cargo fmt --all -- --check
+      - if: runner.os == 'Windows'
+        name: Bundle Windows runtime and test extracted application
+        shell: pwsh
+        run: |
+          npm run native:stage
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          npm run native:build
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/native.mjs --portable
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node scripts/release.mjs
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          Expand-Archive out/Bridge-Tauri-Windows-x64.zip -DestinationPath .build/portable-ci
+          $env:BRIDGE_EXE=(Resolve-Path .build/portable-ci/bridge.exe).Path
+          npm run test:native
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          node --test tests/restart.e2e.mjs
+      - if: runner.os == 'Windows' && env.BRIDGE_LARGE == '1'
+        name: Install 1.0, upgrade, reopen and uninstall on a disposable runner
+        env:
+          BRIDGE_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-installer.ps1
+      - if: runner.os == 'macOS'
+        name: Build macOS application
+        run: |
+          cp "$(command -v node)" out/runtime/node
+          cp "docs/node-$(node --version)-LICENSE.txt" out/runtime/NODE-LICENSE.txt
+          (cd apps/desktop && npx --no-install tauri bundle --bundles app)
+          test -x target/release/bundle/macos/Bridge.app/Contents/MacOS/bridge
+          ditto -c -k --keepParent target/release/bundle/macos/Bridge.app out/Bridge-macOS-unsigned.zip
+          cd out && shasum -a 256 Bridge-macOS-unsigned.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            out/Bridge-*.zip
+            out/Bridge-*.exe
+            out/RELEASE.json
+            out/SHA256SUMS
   apple:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'apple'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
-      - working-directory: apps/apple
-        run: |
-          xcodegen generate
-          xcodebuild -scheme Bridge -project Bridge.xcodeproj -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+      - run: bash scripts/apple.sh

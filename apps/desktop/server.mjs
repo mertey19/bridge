@@ -1,3 +1,4 @@
+import { recoveryList, restoreBackup, inspectBackup } from '../../crates/core/recovery.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,6 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { BridgePeer, addresses } from '../../crates/transport/peer.mjs'
 import { readBody, sendJson, decodeJson } from '../../crates/transport/tls.mjs'
 import {
+  availablePath,
   validateFileName,
   check,
   protocolErrorCode,
@@ -39,7 +41,8 @@ export async function stageUpload(peer, req, name, kind, limit = protocol.maxFil
   const size = Number(req.headers['content-length'])
   check(Number.isSafeInteger(size) && size >= 0 && size <= limit, 'TOO_LARGE')
   if (kind === 'link') check(size <= 8192, 'TOO_LARGE')
-  if (kind === 'clipboard') check(size <= 20971520 && /\.(txt|png)$/i.test(name), 'TOO_LARGE')
+  if (kind === 'clipboard')
+    check(size <= protocol.clipboard.maxBytes && /\.(txt|png)$/i.test(name), 'TOO_LARGE')
   const disk = fs.statfsSync(peer.cache)
   check(disk.bavail * disk.bsize >= size + 16777216, 'SPACE')
   const file = path.join(
@@ -79,7 +82,7 @@ export async function startDesktop({
   }
   await peer.open(host, port)
   const companion = web ? await startWebGateway(peer, stageUpload) : null
-  const discovery = process.env.BRIDGE_DISCOVERY === '1' ? discover(peer) : null
+  const discovery = process.env.BRIDGE_DISCOVERY !== '0' ? discover(peer) : null
   let code = randomBytes(9).toString('base64url')
   const key = randomBytes(32).toString('hex')
   let origin,
@@ -101,6 +104,16 @@ export async function startDesktop({
           web: !!companion,
           discovery: discovery?.list(),
         }
+      case 'recovery':
+        if (command.op === 'list') return { items: recoveryList(peer) }
+        if (command.op === 'restore') {
+          check(id)
+          return restoreBackup(peer, command)
+        }
+        check(command.op === 'inspect')
+        return inspectBackup(peer, command)
+      case 'refresh':
+        return await peer.refreshAddress(pin, command.address || peer.peer(pin))
       case 'bind':
         check(addresses().includes(command.host))
         peer.setting('bind', command.host)
@@ -125,16 +138,19 @@ export async function startDesktop({
         peer.autoAccept(pin, command.enabled)
         break
       case 'transfer':
+        if (command.operation === 'importFolder') return await peer.importProposal(id)
         peer.control(id, command.operation)
         break
       case 'openFolder':
         await openItem(peer.inbox, true)
         break
+      case 'save':
       case 'discard':
       case 'preview':
       case 'copy':
       case 'openLink': {
         const transfer = peer.job(id, null, 'in')
+        check(!pin || pin === transfer.pin, 'DENIED')
         peer.peer(transfer.pin, transfer.kind)
         check(
           transfer.status === 'done' &&
@@ -143,26 +159,33 @@ export async function startDesktop({
             fs.existsSync(transfer.file),
           'UNAVAILABLE',
         )
-        if (action === 'discard') {
-          peer.clearPrivate(transfer)
-          break
-        }
         if (action === 'preview') {
           check(transfer.kind === 'link')
           return { url: parseWebLink(fs.readFileSync(transfer.file, 'utf8')) }
         }
-        if (action === 'openLink') {
-          check(transfer.kind === 'link')
-          const remote = peer.peer(transfer.pin, 'link')
-          if (remote.port) await peer.call(transfer.pin, 'hello')
-          else check(Date.now() - (peer.sessions.get(transfer.pin) || 0) < 10500, 'OFFLINE')
-          peer.peer(transfer.pin, 'link')
-          const current = peer.job(id, null, 'in')
-          check(current.file === transfer.file && fs.existsSync(current.file), 'UNAVAILABLE')
+        return await peer.consume(id, action, async (current) => {
+          if (action === 'discard') return
+          if (action === 'save') {
+            fs.copyFileSync(
+              current.file,
+              availablePath(peer.inbox, current.name),
+              fs.constants.COPYFILE_EXCL,
+            )
+            return
+          }
+          if (action === 'copy')
+            return clipboard(
+              current.file,
+              current.kind === 'clipboard' && /\.png$/i.test(current.name),
+            )
+          check(current.kind === 'link')
+          const remote = peer.peer(current.pin, 'link')
+          if (remote.port) await peer.call(current.pin, 'hello')
+          else check(Date.now() - (peer.sessions.get(current.pin) || 0) < 10500, 'OFFLINE')
+          peer.peer(current.pin, 'link')
+          check(peer.job(id).file === current.file, 'DENIED')
           await openItem(fs.readFileSync(current.file, 'utf8'))
-        } else clipboard(transfer.file, transfer.kind === 'clipboard' && /\.png$/i.test(transfer.name))
-        peer.clearPrivate(transfer)
-        break
+        })
       }
       case 'control':
         peer.decideControl(id, command.accept)
@@ -213,7 +236,10 @@ export async function startDesktop({
     check(req.method === 'POST' && req.headers.origin === origin, 'DENIED')
     if (req.url === '/login') {
       const supplied = decodeJson(await readBody(req, 128)).code
-      check(code && Date.now() - started < 600000 && ++attempts <= 16 && supplied === code, 'DENIED')
+      check(
+        code && Date.now() - started < 600000 && ++attempts <= 16 && supplied === code,
+        'DENIED',
+      )
       code = null
       return sendJson(res, { key })
     }
@@ -249,18 +275,43 @@ export async function startDesktop({
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   origin = 'http://127.0.0.1:' + server.address().port
+  const retry = new Map()
+  async function reconnect(pin) {
+    const last = retry.get(pin)
+    if (last?.active || last?.next > Date.now()) return
+    retry.set(pin, { active: true })
+    try {
+      await peer.call(pin, 'hello')
+      retry.delete(pin)
+    } catch (error) {
+      if (stopping) return
+      const delay = Math.min(30000, (last?.delay || 2000) * 2)
+      retry.set(pin, { delay, next: Date.now() + delay })
+      if (!['OFFLINE', 'IDENTITY', 'DENIED'].includes(error.message)) return
+      for (const item of discovery?.list().items || []) {
+        if (stopping || item.label !== 'Bridge-' + pin.slice(0, 10)) continue
+        try {
+          await peer.refreshAddress(pin, item)
+          retry.delete(pin)
+          return
+        } catch (e) {
+          if (e.message === 'DENIED') return
+        }
+      }
+    }
+  }
   let tick = 0
   const transferTimer = setInterval(() => {
     if (stopping) return
     if (tick++ % 5 === 0) {
       for (const { pin } of peer.all('SELECT pin FROM peers WHERE port IS NOT NULL LIMIT 24'))
-        peer.call(pin, 'hello').catch(() => {})
+        void reconnect(pin)
     }
     if (busy) return
     const row = peer.one(
       "SELECT id FROM jobs JOIN peers USING(pin) WHERE dir='out' AND status IN ('queued','waiting') AND port IS NOT NULL ORDER BY touched LIMIT 1",
     )
-    if (row) {
+    if (row && !(retry.get(peer.job(row.id).pin)?.next > Date.now())) {
       busy = true
       peer
         .send(row.id)
@@ -294,10 +345,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   if (process.send) process.send({ origin: app.origin, code: app.code })
   else {
     console.log('Bridge · ' + app.origin + '  [' + app.peer.host + ':' + app.peer.port + ']')
-    if (process.stdout.isTTY) console.log('Tek kullanımlık yerel kod / Local code (10 min)  ' + app.code)
+    if (process.stdout.isTTY)
+      console.log('Single-use local code (10 min)  ' + app.code)
     else if (process.env.BRIDGE_TAURI === '1')
       console.log(JSON.stringify({ origin: app.origin, code: app.code }))
-    else console.error('Etkileşimli terminalde npm start çalıştırın.')
+    else console.error('Run npm start in an interactive terminal.')
   }
   if (process.env.BRIDGE_TAURI === '1') {
     process.stdin.resume()

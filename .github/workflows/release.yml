@@ -1,0 +1,46 @@
+name: Publish approved packages
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful Bridge checks run for the selected version tag
+        required: true
+        type: string
+      confirmation:
+        description: Enter the exact existing tag to authorize publication
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && inputs.confirmation == github.ref_name
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check provenance and both manifests
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          test "$TAG" = "v$(node -p 'require("./package.json").version')"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" '.head_sha==$sha and .head_branch==$tag and .event=="push" and .path==".github/workflows/bridge.yml" and .conclusion=="success"'
+          for platform in Windows macOS; do
+            gh run download "$RUN_ID" -n "bridge-$platform" -D "$platform"
+            (cd "$platform" && sha256sum -c SHA256SUMS)
+          done
+      - name: Publish previously checked packages
+        run: |
+          cp macOS/SHA256SUMS macOS/SHA256SUMS-macOS
+          gh release create "$TAG" --verify-tag --prerelease --notes-file docs/RELEASE-1.1.1.md Windows/Bridge-*.exe Windows/Bridge-*.zip Windows/RELEASE.json Windows/SHA256SUMS macOS/Bridge-macOS-unsigned.zip macOS/SHA256SUMS-macOS

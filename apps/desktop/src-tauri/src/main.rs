@@ -41,13 +41,20 @@ async fn bridge(
                     }
                     std::mem::take(&mut batch.paths)
                 };
+                let image = request["action"] == "pick" && request["kind"] == "clipboard";
+                if image && files.len() > 1 {
+                    return Err("INVALID".into());
+                }
                 for file in files {
                     bridge_core::validate_local_path(&file, false)?;
                     let name = file.file_name().and_then(|s| s.to_str()).ok_or("INVALID")?;
+                    if image && !name.to_ascii_lowercase().ends_with(".png") {
+                        return Err("INVALID".into());
+                    }
                     runtime.upload(
                         pin,
                         name,
-                        "file",
+                        if image { "clipboard" } else { "file" },
                         std::fs::File::open(&file).map_err(|_| "DENIED")?.into(),
                     )?;
                 }
@@ -114,9 +121,9 @@ fn main() {
                 .store(initial["tray"] == true, Ordering::Relaxed);
             app.manage(Arc::new(service));
             let show = MenuItem::with_id(app, "show", "Bridge", true, None::<&str>)?;
-            let send = MenuItem::with_id(app, "send", "Dosya gönder", true, None::<&str>)?;
-            let stop = MenuItem::with_id(app, "stop", "Kontrolü durdur", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Tam çıkış", true, None::<&str>)?;
+            let send = MenuItem::with_id(app, "send", "Send a file", true, None::<&str>)?;
+            let stop = MenuItem::with_id(app, "stop", "Stop control", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &send, &stop, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())

@@ -5,8 +5,8 @@
       "webviewInstallMode": {"type":"skip"},
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Turkish","English"],
-        "displayLanguageSelector": true
+        "languages": ["English"],
+        "displayLanguageSelector": false
       }
     }
   }

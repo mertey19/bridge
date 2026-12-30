@@ -95,7 +95,10 @@ export function validateOffer(m) {
       isSha256(m.sha),
   )
   check(['file', 'clipboard', 'link'].includes(m.kind))
-  if (m.kind === 'clipboard') check(m.size <= 20 * 1024 * 1024 && /\.(txt|png)$/i.test(m.name))
+  if (m.kind === 'clipboard') {
+    check(m.size <= protocol.clipboard.maxBytes,'TOO_LARGE')
+    check(/\.(txt|png)$/i.test(m.name))
+  }
   if (m.kind === 'link') check(m.size <= 8192)
   return { id: m.id, name: validateFileName(m.name), size: m.size, sha: m.sha, kind: m.kind }
 }

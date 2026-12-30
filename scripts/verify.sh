@@ -12,10 +12,8 @@ npm test
 if [[ "${1:-}" == --native ]]; then
  for tool in cargo xcodegen xcodebuild; do command -v "$tool" >/dev/null || { echo "$tool required"; exit 1; }; done
  cargo fmt --all -- --check
- cargo clippy --workspace --all-targets -- -D warnings
- cargo test --workspace
- cargo build --release
- cd apps/apple
- xcodegen generate
- xcodebuild -project Bridge.xcodeproj -scheme Bridge -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+ cargo clippy --locked --workspace --all-targets -- -D warnings
+ cargo test --locked --workspace
+ cargo build --locked --release
+ bash scripts/apple.sh
 fi

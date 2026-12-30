@@ -28,7 +28,7 @@ test(
     const root = workspace({ after: (f) => (cleanup = f) })
     const profile = path.join(root, 'profile')
     const webview = path.join(root, 'webview')
-    const peer = await new BridgePeer(path.join(root, 'peer'), 'Deneme cihazı').open()
+    const peer = await new BridgePeer(path.join(root, 'peer'), 'Test laptop').open()
     const program = path.resolve(process.env.BRIDGE_EXE || 'target/release/bridge.exe')
     assert.ok(fs.existsSync(program))
     const child = spawn(program, [], {
@@ -37,7 +37,7 @@ test(
       env: {
         ...process.env,
         BRIDGE_PORT: '0',
-        BRIDGE_DEVICE_NAME: 'Çalışma masası',
+        BRIDGE_DEVICE_NAME: 'Studio PC',
         BRIDGE_BIND: '127.0.0.1',
         BRIDGE_PROFILE_DIR: profile,
         WEBVIEW2_USER_DATA_FOLDER: webview,
@@ -67,34 +67,34 @@ test(
       const button = (name) => page.getByRole('button', { name, exact: true })
       const click = (name) => button(name).click()
       page.on('pageerror', (e) => t.diagnostic(e.message.slice(0, 120)))
-      await click('İlk cihazını bağla')
-      await click('QR kodu oluştur')
-      const invite = JSON.parse(await page.getByLabel('Davet').inputValue())
+      await click('Connect your first device')
+      await click('Create QR code')
+      const invite = JSON.parse(await page.getByLabel('Invitation').inputValue())
       const remote = peer.pair(invite)
-      await click('Onayla')
+      await click('Approve')
       const pin = await remote
-      const file = path.join(root, 'Ölçüm raporu.pdf')
+      const file = path.join(root, 'Lab report.pdf')
       fs.writeFileSync(file, pdf('native bridge'))
       const id = await peer.queue(pin, file)
       assert.equal((await peer.send(id)).status, 'pending')
-      await click('Kabul et')
+      await click('Accept')
       await waitForResult(async () => (await peer.send(id)).status === 'done')
-      await page.getByText(/Teslim edildi/).waitFor()
+      await page.getByText(/Delivered/).waitFor()
       assert.deepEqual(
         fs.readFileSync(path.join(profile, 'Inbox', path.basename(file))),
         fs.readFileSync(file),
       )
       peer.permissions(pin, ['file', 'clipboard'])
-      await click('İzinler')
+      await click('Permissions')
       // Wait for the persisted permission before sending from the other peer.
-      await page.getByRole('checkbox', { name: 'Pano', exact: true }).click()
-      await page.getByRole('checkbox', { name: 'Pano', exact: true, checked: true }).waitFor()
+      await page.getByRole('checkbox', { name: 'Clipboard', exact: true }).click()
+      await page.getByRole('checkbox', { name: 'Clipboard', exact: true, checked: true }).waitFor()
       assert.ok((await peer.call(pin, 'hello')).permissions.includes('clipboard'))
-      await click('Kapat')
-      await click('Panoya gönder')
+      await click('Close')
+      await click('Send to clipboard')
       const text = 'İğne, ölçüm, 3,9 kΩ, ±12 V\nİkinci satır'
       await page.locator('dialog textarea').fill(text)
-      await click('Gönder')
+      await click('Send')
       const incoming = await waitForResult(() =>
         peer.state().jobs.find((j) => j.kind === 'clipboard' && j.status === 'pending'),
       )
@@ -102,60 +102,80 @@ test(
       await waitForResult(() => peer.job(incoming.id).status === 'done')
       assert.equal(fs.readFileSync(peer.job(incoming.id).file, 'utf8'), text)
       await page
-        .getByText(/Teslim edildi/)
+        .getByText(/Delivered/)
         .nth(1)
         .waitFor()
       await page.screenshot({ path: 'docs/evidence/tauri-transfer.png' })
-      await click('İzinler')
+      await click('Permissions')
       peer.permissions(pin, ['file', 'clipboard', 'folder'])
-      await page.getByRole('checkbox', { name: 'Klasör', exact: true }).click()
-      await page.getByRole('checkbox', { name: 'Klasör', exact: true, checked: true }).waitFor()
-      await click('Kapat')
-      const from = path.join(root, 'Kaynak')
-      const to = path.join(root, 'Kopya')
+      await page.getByRole('checkbox', { name: 'Folders', exact: true }).click()
+      await page.getByRole('checkbox', { name: 'Folders', exact: true, checked: true }).waitFor()
+      await click('Close')
+      const from = path.join(root, 'Source')
+      const to = path.join(root, 'Destination')
       fs.mkdirSync(from)
       fs.mkdirSync(to)
-      fs.writeFileSync(path.join(from, 'Ölçüm.txt'), text)
+      fs.writeFileSync(path.join(from, 'Readings.txt'), text)
       await manageShare(peer, { pin, op: 'select', folder: from, mode: 'source' })
-      await click('Eşitleme')
-      await page.getByLabel('Klasör yolu').fill(to)
-      await click('Kaydet')
-      await click('Önizle')
-      await page.getByText('+ Ölçüm.txt', { exact: true }).waitFor()
+      await click('Sync')
+      await page.getByLabel('Folder path').fill(to)
+      await click('Save')
+      await click('Preview')
+      await page.getByText('+ Readings.txt', { exact: true }).waitFor()
       assert.deepEqual(fs.readdirSync(to), [])
       await page.screenshot({
         path: 'docs/evidence/tauri-sync.png',
-        mask: [page.getByLabel('Klasör yolu')],
+        mask: [page.getByLabel('Folder path')],
         maskColor: '#e4ebf6',
       })
-      await click('Uygula')
-      await page.getByText('✓ Ölçüm.txt', { exact: true }).waitFor()
-      assert.equal(fs.readFileSync(path.join(to, 'Ölçüm.txt'), 'utf8'), text)
-      await click('Önizle')
-      await page.getByText('Değişiklik yok', { exact: true }).waitFor()
+      await click('Apply')
+      await page.getByText('✓ Readings.txt', { exact: true }).waitFor()
+      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), text)
+      await click('Preview')
+      await page.getByText('No changes', { exact: true }).waitFor()
+      fs.writeFileSync(path.join(from, 'Readings.txt'), 'Second version')
+      await click('Preview')
+      await page.getByText('↻ Readings.txt', { exact: true }).waitFor()
+      await click('Apply')
+      await page.getByText('✓ Readings.txt', { exact: true }).waitFor()
+      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), 'Second version')
       peer.permissions(pin, ['file', 'clipboard', 'folder', 'presentation', 'media'])
-      await click('Cihazlar')
-      await click('Kumanda')
-      await click('Medya')
-      await click('Ses düzeyi')
-      await page.getByText(/^Ses [0-9]+%/).waitFor()
-      await click('Sunum')
+      await click('Devices')
+      await click('Remote')
+      await click('Media')
+      await click('Volume level')
+      await page.getByText(/^Volume [0-9]+%/).waitFor()
+      await click('Presentation')
       await page.screenshot({ path: 'docs/evidence/tauri-remote.png' })
-      await click('Kapat')
+      await click('Close')
       peer.permissions(pin, ['file', 'clipboard', 'folder'])
-      await button('Kumanda').waitFor({ state: 'hidden' })
-      await click('İzinler')
-      await click('Cihazı unut')
-      await click('Erişimi şimdi kaldır')
-      await button('İlk cihazını bağla').waitFor()
+      await button('Remote').waitFor({ state: 'hidden' })
+      await click('Permissions')
+      await click('Forget device')
+      await click('Revoke access now')
+      await button('Connect your first device').waitFor()
       await assert.rejects(peer.call(pin, 'hello'), /DENIED/)
-      await click('Ayarlar')
-      await click('Tam çıkış')
+      await click('Sync')
+      await page.getByText('Local recovery', { exact: true }).click()
+      await button('Restore').waitFor()
+      await page.screenshot({
+        path: 'docs/evidence/tauri-recovery.png',
+        fullPage: true,
+        mask: [page.locator('.backup small')],
+        maskColor: '#e4ebf6',
+      })
+      await click('Restore')
+      await page.getByText('↶ Readings (1).txt', { exact: true }).waitFor()
+      assert.equal(fs.readFileSync(path.join(to, 'Readings (1).txt'), 'utf8'), text)
+      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), 'Second version')
+      await assert.rejects(peer.call(pin, 'hello'), /DENIED/)
+      await click('Settings')
+      await click('Quit')
       await waitForResult(() => child.exitCode !== null)
       assert.equal(child.exitCode, 0)
       await assert.rejects(peer.call(pin, 'hello'), /OFFLINE/)
       t.diagnostic(
-        'PDF bytes and Turkish text matched, preview left directory empty, sync applied once, media volume read, remote hidden on revocation, peer revoked and listener closed.',
+        'PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.',
       )
     } finally {
       await browser?.close().catch(() => {})

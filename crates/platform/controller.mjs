@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
@@ -8,6 +9,8 @@ const sessions = new WeakMap()
 const recentCommands = new WeakMap()
 const playbackInProgress = new WeakSet()
 const helperPath = (name) => fileURLToPath(new URL(name, import.meta.url))
+const textOnly = process.platform === 'darwin'
+const inputHelper = helperPath(textOnly ? 'TextEditSession' : 'Controller.exe')
 const media = { toggle: 'playpause', next: 'next track', previous: 'previous track' }
 const audioOps = ['louder', 'quieter', 'mute', 'volume']
 const slides = {
@@ -89,7 +92,9 @@ ${mode === 'media' ? 'set targetName to name of current track' : 'if not frontmo
 ${cmd}
 return targetName
 end tell`
-  return { name: (await run('/usr/bin/osascript', ['-e', script], { timeout: 4500 })).stdout.trim() }
+  return {
+    name: (await run('/usr/bin/osascript', ['-e', script], { timeout: 4500 })).stdout.trim(),
+  }
 }
 export function stop(peer, pin) {
   const session = sessions.get(peer)
@@ -109,7 +114,7 @@ export function respondToControlRequest(peer, id, accept) {
   check(s && s.id === id && !s.child, 'EXPIRED')
   if (!accept) return stop(peer)
   peer.peer(s.pin, 'input')
-  const child = (s.child = spawn(helperPath('Controller.exe'), [s.name], {
+  const child = (s.child = spawn(inputHelper, [s.name], {
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: false,
   }))
@@ -130,7 +135,9 @@ export function respondToControlRequest(peer, id, accept) {
 export async function handleRemoteCommand(peer, pin, mode, command) {
   const p = peer.peer(pin, mode)
   check(
-    isTransferId(command.id) && Number.isFinite(command.at) && Math.abs(Date.now() - command.at) < 3000,
+    isTransferId(command.id) &&
+      Number.isFinite(command.at) &&
+      Math.abs(Date.now() - command.at) < 3000,
     'EXPIRED',
   )
   const cache = recentCommands.get(peer) || new Map()
@@ -150,23 +157,26 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
       playbackInProgress.delete(peer)
     }
   }
-  check(process.platform === 'win32', 'UNAVAILABLE')
+  check(process.platform === 'win32' || textOnly, 'UNSUPPORTED')
   const s = sessions.get(peer)
   if (command.op === 'request') {
+    check(existsSync(inputHelper), 'UNSUPPORTED')
     check(!s, 'BUSY')
     const state = { pin, id: command.id, name: p.name, waiting: [], last: Date.now() }
     sessions.set(peer, state)
     expireSession(peer, state, 30000)
     peer.controlState = { pin, id: command.id, name: p.name, status: 'pending' }
-    return { status: 'pending' }
+    return { status: 'pending', textOnly }
   }
   check(s && pin === s.pin && command.session === s.id, 'DENIED')
   if (command.op === 'stop') {
     stop(peer, pin)
     return { status: 'ended' }
   }
-  if (command.op === 'heartbeat' && peer.controlState.status === 'pending') return { status: 'pending' }
+  if (command.op === 'heartbeat' && peer.controlState.status === 'pending')
+    return { status: 'pending' }
   check(peer.controlState.status === 'active' && s.child && s.waiting.length < 4, 'DENIED')
+  if (textOnly) check(['heartbeat', 'text'].includes(command.op), 'UNSUPPORTED')
   check(['heartbeat', 'tap', 'right', 'move', 'down', 'up', 'text', 'scroll'].includes(command.op))
   let line = command.op
   const delta = (x) => {
@@ -194,5 +204,5 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
     s.child.stdin.write(line + '\n')
   })
   check(result === 'ok', 'DENIED')
-  return { status: 'active' }
+  return { status: 'active', textOnly }
 }

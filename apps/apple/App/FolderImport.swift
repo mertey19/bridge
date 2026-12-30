@@ -10,6 +10,7 @@ private struct ImportPlan: Equatable {
     }
     let snapshot: FolderSnapshot
     let changes: [Change]
+    let outgoing: [FolderEntry]
 }
 
 private enum FolderAccess {
@@ -83,7 +84,53 @@ private enum FolderAccess {
                 guard destinations.insert(name.uppercased()).inserted else { throw BridgeError.invalid }
                 changes.append(.init(entry:entry, destination:name))
             }
-            return ImportPlan(snapshot:snapshot,changes:changes)
+            var outgoing:[FolderEntry]=[]
+            if snapshot.canPropose == true {
+                let remote=Dictionary(uniqueKeysWithValues:snapshot.files.map{($0.name.uppercased(),$0.sha)})
+                var count=0
+                func visit(_ directory:URL, prefix:String) throws {
+                    for url in try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,.fileSizeKey],options:.skipsHiddenFiles) {
+                        let name=prefix+url.lastPathComponent
+                        try BridgePath.validate(name)
+                        let attrs=try url.resourceValues(forKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,.fileSizeKey])
+                        guard attrs.isSymbolicLink != true else {throw BridgeError.invalid}
+                        if attrs.isDirectory==true { try visit(url,prefix:name+"/");continue }
+                        count+=1
+                        guard count<=256,attrs.isRegularFile==true,let size=attrs.fileSize else{throw BridgeError.invalid}
+                        let sha=try Client.checksum(url)
+                        if remote[name.uppercased()]==sha || url.lastPathComponent.hasPrefix("Bridge-"+String(sha.prefix(16))) {continue}
+                        outgoing.append(FolderEntry(name:name,size:size,sha:sha))
+                    }
+                }
+                try visit(root,prefix:"")
+                outgoing.sort{$0.name<$1.name}
+            }
+            return ImportPlan(snapshot:snapshot,changes:changes,outgoing:outgoing)
+        }
+    }
+
+    static func propose(_ entry:FolderEntry,plan:ImportPlan,bookmark:Data,target:Target) async throws {
+        let client=try Client(target)
+        defer {client.close()}
+        let current=try await client.folderSnapshot()
+        guard current.canPropose==true, current==plan.snapshot, plan.outgoing.contains(entry),
+              try preview(current,bookmark:bookmark)==plan else {throw DeliveryFailure.conflict}
+        let tokenKey="pending."+target.pin+"."+current.share+"."+entry.sha+"."+entry.name
+        let id=UserDefaults.standard.string(forKey:tokenKey) ?? UUID().uuidString.lowercased()
+        let dir=URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer{try? FileManager.default.removeItem(at:dir)}
+        let copy=dir.appending(path:(entry.name as NSString).lastPathComponent)
+        try coordinate(bookmark,write:false) {root in
+            let src=try resolve(entry.name,inside:root,createParents:false)
+            try FileManager.default.copyItem(at:src,to:copy)
+        }
+        UserDefaults.standard.set(id,forKey:tokenKey)
+        do {
+            try await client.send(copy,kind:"file",id:id,expected:entry.sha,folder:current.share,relative:entry.name){_ in}
+        } catch let issue as DeliveryFailure {
+            if issue == .cancelled || issue == .declined {UserDefaults.standard.removeObject(forKey:tokenKey)}
+            throw issue
         }
     }
 
@@ -116,54 +163,90 @@ struct FolderImport: View {
     @State private var plan: ImportPlan?
     @State private var message = ""
     @State private var operation: Task<Void,Never>?
+    @State private var checkInBackground = false
+    @AppStorage("folderCheckUnavailable") private var unavailable = false
     private var key: String { "folder." + target.pin }
 
     private func refresh(approved: ImportPlan? = nil) {
         guard operation == nil, let data = UserDefaults.standard.data(forKey:key) else { return }
-        message = approved == nil ? String(localized:"Karşılaştırılıyor…") : String(localized:"Alınıyor…")
+        message = approved == nil ? String(localized:"Comparing…") : String(localized:"Receiving…")
         operation = Task {
             defer { operation = nil }
             do {
                 let reviewed = try await FolderAccess.run(target:target,bookmark:data,approved:approved)
                 try Task.checkCancellation()
                 plan = reviewed
-                message = reviewed.changes.isEmpty ? String(localized:"Değişiklik yok") : String(localized:"Önizlemeyi kontrol et.")
+                let defaults = UserDefaults.standard
+                defaults.set(defaults.string(forKey:"hint." + target.pin), forKey:"seen." + target.pin)
+                message = reviewed.changes.isEmpty && reviewed.outgoing.isEmpty ? String(localized:"No changes") : String(localized:"Review the preview.")
             } catch {
                 plan = nil
-                message = Task.isCancelled ? String(localized:"Durduruldu") : String(localized:"Ağı ve klasör iznini kontrol et. Gerekirse klasörü yeniden seç.")
+                message = Task.isCancelled ? String(localized:"Stopped") : String(localized:"Check the network and folder permission. Select the folder again if needed.")
             }
         }
     }
 
     var body: some View {
         List {
-            Text("Yalnızca \(target.name) cihazından alır. Değişmiş dosyalar ayrı bir adla saklanır. Silme uygulanmaz.")
-            Button("Hedef klasörü seç") { picking = true }.disabled(operation != nil)
-            Button("Önizle") { refresh() }.disabled(operation != nil)
+            if plan?.snapshot.canPropose==true {
+                Text("Two-way preview. Confirm each transfer and folder copy separately.")
+            }else{
+                Text("Receive only from \(target.name). Changed files are saved with a different name. Nothing is deleted.")
+            }
+            Button("Choose destination folder") { picking = true }.disabled(operation != nil)
+            if UserDefaults.standard.data(forKey:key) != nil {
+                Toggle("Check for changes in the background", isOn:$checkInBackground)
+                    .onChange(of:checkInBackground) { _, enabled in
+                        UserDefaults.standard.set(enabled, forKey:"check." + target.pin)
+                        FolderRefresh.schedule()
+                    }
+                if checkInBackground && unavailable {
+                    Text("Could not check in the background. Select Preview to try again.").font(.caption)
+                }
+            }
+            Button("Preview changes") { refresh() }.disabled(operation != nil)
             Text(message)
             if let plan, !plan.changes.isEmpty {
                 ForEach(plan.changes) { item in
                     Text(item.entry.name)
-                    if item.entry.name != item.destination { Text("Yeni kopya · \(item.destination)").font(.caption) }
+                    if item.entry.name != item.destination { Text("New copy · \(item.destination)").font(.caption) }
                 }
-                Button("Değişiklikleri al") { refresh(approved:plan) }.disabled(operation != nil)
+                Button("Import changes") { refresh(approved:plan) }.disabled(operation != nil)
             }
-            if operation != nil { Button("Durdur") { operation?.cancel() } }
-            Button("Klasör erişimini kaldır", role:.destructive) {
-                UserDefaults.standard.removeObject(forKey:key)
+            if let plan, plan.snapshot.canPropose==true, let bookmark=UserDefaults.standard.data(forKey:key) {
+                ForEach(plan.outgoing) { item in
+                    Button {
+                        operation=Task {
+                            defer {operation=nil}
+                            do {
+                                try await FolderAccess.propose(item,plan:plan,bookmark:bookmark,target:target)
+                                message=String(localized:"Delivered. Select Copy to folder on the computer.")
+                            }catch let error as DeliveryFailure {message=error.explanation}
+                            catch {message=DeliveryFailure.offline.explanation}
+                        }
+                    } label:{Label(item.name,systemImage:"arrow.up.circle")}.disabled(operation != nil)
+                }
+            }
+            if operation != nil { Button("Stop") { operation?.cancel() } }
+            Button("Remove folder access", role:.destructive) {
+                FolderRefresh.clear(target.pin)
+                checkInBackground = false
                 plan = nil
-                message = String(localized:"Erişim kaldırıldı")
+                message = String(localized:"Access removed")
             }.disabled(operation != nil)
-        }.navigationTitle("Klasörden al")
+        }.navigationTitle("Import from folder")
         .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]) { result in
             do {
                 let data = try FolderAccess.bookmark(result.get())
                 UserDefaults.standard.set(data,forKey:key)
                 plan = nil
                 refresh()
-            } catch { message = String(localized:"Klasör seçilemedi.") }
+            } catch { message = String(localized:"Couldn’t select the folder.") }
         }
-        .onAppear { refresh() }
+        .onAppear {
+            checkInBackground = UserDefaults.standard.bool(forKey:"check." + target.pin)
+            refresh()
+        }
         .onDisappear { operation?.cancel() }
         .onChange(of:scene) { _, phase in
             if phase == .active { refresh() } else { operation?.cancel() }

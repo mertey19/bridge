@@ -9,10 +9,10 @@ final class ShareController:UIViewController {
     override func viewDidLoad(){
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        let file=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Dosya olarak sıraya ekle")){[weak self] _ in self?.enqueue(false)})
-        let clip=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Panoya gönderim için sıraya ekle")){[weak self] _ in self?.enqueue(true)})
-        let close=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Kapat")){[weak self] _ in self?.extensionContext?.completeRequest(returningItems:nil)})
-        status.numberOfLines=0;status.text=String(localized:"Bridge’i açınca hedefi seçip gönder.")
+        let file=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Queue as a file")){[weak self] _ in self?.enqueue(false)})
+        let clip=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Queue for clipboard delivery")){[weak self] _ in self?.enqueue(true)})
+        let close=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Close")){[weak self] _ in self?.extensionContext?.completeRequest(returningItems:nil)})
+        status.numberOfLines=0;status.text=String(localized:"Open Bridge to choose a device and send.")
         direct.isHidden=true
         direct.addTarget(self,action:#selector(deliver),for:.touchUpInside)
         let stack=UIStackView(arrangedSubviews:[status,file,clip,direct,close])
@@ -23,11 +23,11 @@ final class ShareController:UIViewController {
     func enqueue(_ clip:Bool){
         guard let p=(extensionContext?.inputItems.first as? NSExtensionItem)?.attachments?.first else {return}
         func finish(_ url:URL?){DispatchQueue.main.async {
-            self.status.text=url == nil ? String(localized:"Kaydedilemedi.") : String(localized:"Kuyrukta")
+            self.status.text=url == nil ? String(localized:"Couldn’t save.") : String(localized:"Queued")
             self.fileToSend=url
             self.destination=try? SharedQueue.lastDevice()
             self.direct.isHidden=self.destination == nil || url == nil
-            if let device=self.destination {self.direct.setTitle(String(localized:"Gönder")+" → "+device.name,for:.normal)}
+            if let device=self.destination {self.direct.setTitle(String(localized:"Send")+" → "+device.name,for:.normal)}
         }}
         if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) && !p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier){
             p.loadItem(forTypeIdentifier:UTType.url.identifier,options:nil){item,_ in
@@ -37,14 +37,25 @@ final class ShareController:UIViewController {
         } else if p.hasItemConformingToTypeIdentifier(UTType.text.identifier){
             p.loadItem(forTypeIdentifier:UTType.text.identifier,options:nil){item,_ in
                 guard let text=item as? String else {finish(nil);return}
-                self.store(Data(text.utf8),"Metin.txt",clip ? "clipboard":"file",finish)
+                self.store(Data(text.utf8),"Text.txt",clip ? "clipboard":"file",finish)
             }
         } else if let type=p.registeredTypeIdentifiers.first {
             p.loadFileRepresentation(forTypeIdentifier:type){url,_ in
                 guard let url else {finish(nil);return}
                 if clip {
-                    guard let png=UIImage(contentsOfFile:url.path)?.pngData() else {finish(nil);return}
-                    self.store(png,"Fotoğraf.png","clipboard",finish)
+                    do {
+                        let raw=try Data(contentsOf:url,options:.mappedIfSafe)
+                        let image=try ClipboardImage.decode(raw,limit:3_000_000,reduce:false)
+                        self.store(try ClipboardImage.png(image),"Photo.png","clipboard",finish)
+                    }catch DeliveryFailure.tooLarge {
+                        do {
+                            _ = try SharedQueue.add(url,kind:"file")
+                            DispatchQueue.main.async {
+                                self.direct.isHidden=true
+                                self.status.text=String(localized:"Original photo queued. Open Bridge to resize, send as a file or cancel.")
+                            }
+                        } catch {finish(nil)}
+                    }catch {finish(nil)}
                 }else {finish(try? SharedQueue.add(url,kind:"file"))}
             }
         }
@@ -54,16 +65,19 @@ final class ShareController:UIViewController {
         let dir=url.deletingLastPathComponent()
         let fields=dir.lastPathComponent.components(separatedBy:"_")
         guard fields.count==2 else {return}
-        direct.isEnabled=false;status.text=String(localized:"Onay bekleniyor")
+        direct.isEnabled=false;status.text=String(localized:"Awaiting approval")
         let transfer=Task {
             do {
                 guard try SharedQueue.lastDevice()==target else {throw BridgeError.identity}
                 let client=try Client(target)
                 defer {client.close()}
-                try await client.send(url,kind:fields[1],id:fields[0]){_ in}
+                try await client.deliver(url){_ in}
                 try FileManager.default.removeItem(at:dir)
-                status.text=String(localized:"Teslim edildi");direct.isHidden=true
-            }catch {status.text=String(localized:"Kuyrukta · Bridge’i açıp sürdür.")}
+                status.text=String(localized:"Delivered");direct.isHidden=true
+            }catch let failure as DeliveryFailure {
+                status.text=failure.explanation
+                if failure == .declined || failure == .cancelled { direct.isHidden=true }
+            }catch {status.text=String(localized:"Queued · Open Bridge to resume.")}
             direct.isEnabled=true
         }
         Task {try? await Task.sleep(for:.seconds(16));transfer.cancel()}

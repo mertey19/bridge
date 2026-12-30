@@ -1,4 +1,4 @@
-param([switch]$Memory)
+param([switch]$Memory,[switch]$HostedRunner)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -11,8 +11,15 @@ if ($Memory) {
   if ($LASTEXITCODE -ne 0){throw 'Memory test failed'}
   return
 }
-& $compiler /nologo /platform:x64 /define:BRIDGE_TEST /out:.build\ClipboardStation.exe crates\platform\Clipboard.cs tests\ClipboardStation.cs
+$defines = '/define:BRIDGE_TEST'
+if ($HostedRunner) {
+  if ($env:GITHUB_ACTIONS -cne 'true' -or $env:BRIDGE_RUNNER -cne 'github-hosted') {
+    throw 'Clipboard integration requires a disposable GitHub-hosted runner.'
+  }
+  $defines = '/define:BRIDGE_TEST,BRIDGE_HOSTED_TEST'
+}
+& $compiler /nologo /platform:x64 $defines /out:.build\ClipboardStation.exe crates\platform\Clipboard.cs tests\ClipboardStation.cs
 if($LASTEXITCODE -ne 0){throw 'Test build failed'}
 [IO.File]::WriteAllText((Join-Path (Get-Location) '.build\clipboard-test.txt'),"İğne, ölçüm, 3,9 kΩ, ±12 V`r`nİkinci satır")
 & .\.build\ClipboardStation.exe .build\clipboard-test.txt apps\desktop\src-tauri\icons\icon.png
-if($LASTEXITCODE -ne 0){throw "Private clipboard failed ($LASTEXITCODE)"}
+if($LASTEXITCODE -ne 0){throw "Clipboard test failed ($LASTEXITCODE)"}

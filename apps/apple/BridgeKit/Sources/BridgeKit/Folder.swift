@@ -21,11 +21,16 @@ public struct FolderEntry: Codable, Equatable, Identifiable {
     public let size: Int
     public let sha: String
     public var id: String { name }
+    public init(name:String,size:Int,sha:String) { self.name=name; self.size=size; self.sha=sha }
 }
 
 public struct FolderSnapshot: Codable, Equatable {
     public let share: String
+    public let canPropose: Bool?
     public let files: [FolderEntry]
+    public let count: Int?
+    public let complete: Bool?
+    public let digest: String?
     public func validate() throws {
         guard UUID(uuidString:share) != nil, files.count <= 256 else { throw BridgeError.invalid }
         var keys = Set<String>()
@@ -35,6 +40,17 @@ public struct FolderSnapshot: Codable, Equatable {
                   (0...17179869184).contains(entry.size),
                   entry.sha.range(of:"^[a-f0-9]{64}$", options:.regularExpression) != nil
             else { throw BridgeError.invalid }
+        }
+        if count != nil || complete != nil || digest != nil || canPropose == true {
+            guard complete == true, count == files.count else { throw DeliveryFailure.integrity }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            let rows = try files.map { entry -> String in
+                let name = String(decoding: try encoder.encode(entry.name), as: UTF8.self)
+                return "{\"name\":\(name),\"size\":\(entry.size),\"sha\":\"\(entry.sha)\"}"
+            }
+            let bytes = Data(("[" + rows.joined(separator: ",") + "]").utf8)
+            guard digest == hex(SHA256.hash(data: bytes)) else { throw DeliveryFailure.integrity }
         }
     }
 }

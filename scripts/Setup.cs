@@ -8,9 +8,9 @@ class Setup
 {
     static string Extract(string parent)
     {
-        string dir = Path.GetFullPath(Path.Combine(parent, "Bridge-1.0-alpha.1"));
+        string dir = Path.GetFullPath(Path.Combine(parent, "Bridge-1.1.1-alpha.1"));
         if (Directory.Exists(dir))
-            throw new IOException("Hedef zaten var / Destination exists: " + dir);
+            throw new IOException("Destination already exists: " + dir);
         Directory.CreateDirectory(dir);
         using (var raw = Assembly.GetExecutingAssembly().GetManifestResourceStream("bridge.zip")) using (
             var zip = new ZipArchive(raw, ZipArchiveMode.Read))
@@ -40,12 +40,12 @@ class Setup
             }
             string parent =
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
-            if (MessageBox.Show("Bridge 1.0 alpha · Windows x64\nNode.js 24.12+ gerektirir.\n" + parent +
-                                    "\nKurulsun mu?",
+            if (MessageBox.Show("Bridge 1.1.1 alpha 1 · Windows x64\nRequires Node.js 24.12 or later.\n" + parent +
+                                    "\nInstall Bridge here?",
                                 "Bridge", MessageBoxButtons.OKCancel) != DialogResult.OK)
                 return 1;
             var dir = Extract(parent);
-            MessageBox.Show("Kuruldu. Başlatmak için Bridge.cmd dosyasını açın.\n" + dir, "Bridge");
+            MessageBox.Show("Installation complete. Open Bridge.cmd to start.\n" + dir, "Bridge");
             System.Diagnostics.Process.Start("explorer.exe", dir);
             return 0;
         }

@@ -19,6 +19,11 @@ class ClipboardStation
     [STAThread]
     static int Main(string[] args)
     {
+#if BRIDGE_HOSTED_TEST
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("BRIDGE_RUNNER") != "github-hosted")
+            return 16;
+#else
         var old = GetProcessWindowStation();
         const uint clipboardAndDesktop = 0x0002 | 0x0008 | 0x0004 | 0x0010 | 0x0020;
         var station = CreateWindowStation("BridgeTest" + Guid.NewGuid().ToString("N"), 1, clipboardAndDesktop, IntPtr.Zero);
@@ -35,10 +40,11 @@ class ClipboardStation
         var desktop = CreateDesktop("BridgeTest", IntPtr.Zero, IntPtr.Zero, 0, 0x1ff, IntPtr.Zero);
         if (desktop == IntPtr.Zero || !SetThreadDesktop(desktop) || GetProcessWindowStation() != station)
             return 11;
-        return CheckPrivateStation(args);
+#endif
+        return CheckPaste(args);
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    static int CheckPrivateStation(string[] args)
+    static int CheckPaste(string[] args)
     {
         BridgeClipboard.CopyFile(args[0], false);
         if (Clipboard.GetText() != File.ReadAllText(args[0]))
@@ -60,8 +66,18 @@ class ClipboardStation
                 if (actual.GetPixel(120, 60).ToArgb() != src.GetPixel(120, 60).ToArgb())
                     return 15;
             }
-            Console.WriteLine("Isolated Win32 station: Unicode paste + PNG bitmap " + img.Width + "x" + img.Height +
+            Console.WriteLine("Win32 clipboard: Unicode paste + PNG bitmap " + img.Width + "x" + img.Height +
                               " passed.");
+        }
+        using (var document = new RichTextBox())
+        {
+            var bitmap = DataFormats.GetFormat(DataFormats.Bitmap);
+            if (!document.CanPaste(bitmap))
+                return 17;
+            document.Paste(bitmap);
+            if (!document.Rtf.Contains(@"\pict") && !document.Rtf.Contains(@"\object"))
+                return 18;
+            Console.WriteLine("RichTextBox pasted a bitmap into the document.");
         }
         return 0;
     }

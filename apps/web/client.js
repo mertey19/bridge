@@ -13,8 +13,8 @@ $('go').onclick = async () => {
       $('token').value = ''
       $('token').hidden = true
       $('file').hidden = session.scope !== 'upload'
-      $('go').textContent = session.scope === 'upload' ? 'Gönder' : 'İndir'
-      $('info').textContent = 'Tek dosya · 2 dakika'
+      $('go').textContent = session.scope === 'upload' ? 'Send' : 'Download'
+      $('info').textContent = 'One file · 2 minutes'
     } else {
       const file = $('file').files[0]
       if (!file && session.scope === 'upload') return
@@ -33,11 +33,11 @@ $('go').onclick = async () => {
         downloadLink.click()
         setTimeout(() => URL.revokeObjectURL(downloadLink.href), 30000)
       }
-      $('info').textContent = session.scope === 'upload' ? 'Dosya kaydedildi.' : 'İndirme başladı.'
+      $('info').textContent = session.scope === 'upload' ? 'File saved.' : 'Download started.'
       $('go').hidden = $('file').hidden = true
     }
   } catch {
-    $('info').textContent = 'İşlem başarısız. Kodu ve bağlantıyı kontrol et.'
+    $('info').textContent = 'Check the code and your connection, then try again.'
   } finally {
     $('go').disabled = false
   }
