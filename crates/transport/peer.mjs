@@ -37,6 +37,7 @@ const transferStatus = (transfer) => ({
 export class BridgePeer extends TransferStore {
   pending = new Map()
   sessions = new Map()
+  remoteGrants = new Map()
   active = new Map()
   sockets = new Map()
   rates = new Map()
@@ -171,6 +172,7 @@ export class BridgePeer extends TransferStore {
     this.run('DELETE FROM peers WHERE pin=?', pin)
     for (const p of this.pending.values()) if (p.pin === pin) p.finish(false)
     this.sessions.delete(pin)
+    this.remoteGrants.delete(pin)
   }
   async route(req, res) {
     const pin = certificatePin(req.socket)
@@ -259,7 +261,13 @@ export class BridgePeer extends TransferStore {
     const r = await requestPeer(this.keys, p, route, data, raw, signal)
     this.peer(pin)
     this.sessions.set(pin, Date.now())
-    if (route === 'hello') void reconcileShare(this, pin, r.folderChange)
+    if (route === 'hello') {
+      const granted = Array.isArray(r.permissions)
+        ? protocol.permissions.filter((permission) => r.permissions.includes(permission))
+        : []
+      this.remoteGrants.set(pin, { at: Date.now(), granted })
+      void reconcileShare(this, pin, r.folderChange)
+    }
     return r
   }
   state() {
@@ -269,9 +277,13 @@ export class BridgePeer extends TransferStore {
       changes: this.watches.get(pin)?.count,
       auto: this.setting('auto:' + pin) === this.inbox,
       seen: this.sessions.get(pin) || 0,
+      remoteGrants:
+        Date.now() - (this.remoteGrants.get(pin)?.at || 0) < 10500
+          ? this.remoteGrants.get(pin).granted
+          : [],
     }))
     const jobs = this.all(
-      "SELECT id,dir,name,size,kind,pin,offset,touched,error,status FROM jobs ORDER BY (status NOT IN ('done','cancelled','denied')) DESC,touched DESC LIMIT 160",
+      "SELECT id,dir,name,size,kind,pin,offset,touched,error,status,(file IS NOT NULL) AS available FROM jobs ORDER BY (status NOT IN ('done','cancelled','denied')) DESC,touched DESC LIMIT 160",
     )
     for (const transfer of jobs) transfer.speed = this.rates.get(transfer.id) || 0
     return {

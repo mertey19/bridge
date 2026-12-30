@@ -130,6 +130,7 @@ export async function startDesktop({
       case 'openFolder':
         await openItem(peer.inbox, true)
         break
+      case 'discard':
       case 'preview':
       case 'copy':
       case 'openLink': {
@@ -142,13 +143,23 @@ export async function startDesktop({
             fs.existsSync(transfer.file),
           'UNAVAILABLE',
         )
+        if (action === 'discard') {
+          peer.clearPrivate(transfer)
+          break
+        }
         if (action === 'preview') {
           check(transfer.kind === 'link')
           return { url: parseWebLink(fs.readFileSync(transfer.file, 'utf8')) }
         }
         if (action === 'openLink') {
           check(transfer.kind === 'link')
-          await openItem(fs.readFileSync(transfer.file, 'utf8'))
+          const remote = peer.peer(transfer.pin, 'link')
+          if (remote.port) await peer.call(transfer.pin, 'hello')
+          else check(Date.now() - (peer.sessions.get(transfer.pin) || 0) < 10500, 'OFFLINE')
+          peer.peer(transfer.pin, 'link')
+          const current = peer.job(id, null, 'in')
+          check(current.file === transfer.file && fs.existsSync(current.file), 'UNAVAILABLE')
+          await openItem(fs.readFileSync(current.file, 'utf8'))
         } else clipboard(transfer.file, transfer.kind === 'clipboard' && /\.png$/i.test(transfer.name))
         peer.clearPrivate(transfer)
         break
@@ -159,6 +170,12 @@ export async function startDesktop({
       case 'stop':
         stopControls(peer)
         break
+      case 'playback': {
+        const { group, op, player } = command
+        check(group === 'presentation' || group === 'media')
+        check(typeof op === 'string' && op.length <= 16)
+        return await peer.call(pin, group, { op, player, id: randomUUID(), at: Date.now() })
+      }
       case 'monitor':
         return await peer.call(pin, 'monitor')
       case 'sync':

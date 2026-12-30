@@ -14,10 +14,12 @@ pub fn validate_command(request: &Value) -> Result<(), String> {
             | "openFolder"
             | "preview"
             | "openLink"
+            | "discard"
             | "copy"
             | "stop"
             | "control"
             | "monitor"
+            | "playback"
             | "sync"
             | "web"
             | "webStop"
@@ -35,7 +37,9 @@ pub fn validate_command(request: &Value) -> Result<(), String> {
     if request.to_string().len() > 16384 {
         return Err("TOO_LARGE".into());
     }
-    if matches!(action, "dropped" | "pick" | "text") && request.get("pin").is_none() {
+    if matches!(action, "dropped" | "pick" | "text" | "playback" | "monitor")
+        && request.get("pin").is_none()
+    {
         return Err("IDENTITY".into());
     }
     if let Some(pin) = request.get("pin") {

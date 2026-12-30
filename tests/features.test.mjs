@@ -221,6 +221,53 @@ test('live socket features', async (t) => {
       assert.equal(leftPeer.watches.size, 0)
     },
   )
+  await t.test(
+    'folder blocks reject traversal, absolute paths, aliases, device names and junctions',
+    async () => {
+      leftPeer.permissions(rightPin, enable)
+      rightPeer.permissions(leftPin, enable)
+      const root = path.join(dir, 'folder-guards')
+      fs.mkdirSync(root)
+      fs.writeFileSync(path.join(root, 'ok.txt'), 'ready')
+      await manageShare(leftPeer, { pin: rightPin, folder: root, op: 'select', mode: 'source' })
+      const { share } = await rightPeer.call(leftPin, 'manifest')
+      for (const name of [
+        '../private',
+        '/root',
+        '/',
+        'C:/Users',
+        'NUL.txt',
+        'x/../ok.txt',
+        'a\\b',
+        'E\u0301.pdf',
+        '.bridge-undo-secret',
+      ]) {
+        await assert.rejects(
+          rightPeer.call(leftPin, 'block', { share, name, offset: 0 }, true),
+          /DENIED|INVALID|CONFLICT/,
+        )
+      }
+      const elsewhere = path.join(dir, 'outside-share')
+      fs.mkdirSync(elsewhere)
+      fs.writeFileSync(path.join(elsewhere, 'private.txt'), 'protected')
+      fs.symlinkSync(
+        elsewhere,
+        path.join(root, 'jump'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      )
+      await assert.rejects(
+        rightPeer.call(leftPin, 'block', { share, name: 'jump/private.txt', offset: 0 }, true),
+        /DENIED/,
+      )
+      await assert.rejects(rightPeer.call(leftPin, 'manifest'), /DENIED/)
+      assert.equal(fs.readFileSync(path.join(elsewhere, 'private.txt'), 'utf8'), 'protected')
+      leftPeer.permissions(rightPin, ['file'])
+      await assert.rejects(
+        rightPeer.call(leftPin, 'block', { share, name: 'ok.txt', offset: 0 }, true),
+        /DENIED/,
+      )
+    },
+  )
   await t.test('unauthorized and expired commands, no desktop input generated', async () => {
     for (const mode of ['input', 'presentation', 'media']) {
       await assert.rejects(

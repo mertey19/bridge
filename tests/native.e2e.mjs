@@ -20,7 +20,7 @@ async function waitForResult(fn, ms = 18000) {
   throw Error('No response from test WebView or endpoint')
 }
 test(
-  'Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, revoke, quit',
+  'Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit',
   { timeout: 100000 },
   async (t) => {
     fs.mkdirSync('docs/evidence', { recursive: true })
@@ -133,7 +133,17 @@ test(
       assert.equal(fs.readFileSync(path.join(to, 'Ölçüm.txt'), 'utf8'), text)
       await click('Önizle')
       await page.getByText('Değişiklik yok', { exact: true }).waitFor()
+      peer.permissions(pin, ['file', 'clipboard', 'folder', 'presentation', 'media'])
       await click('Cihazlar')
+      await click('Kumanda')
+      await click('Medya')
+      await click('Ses düzeyi')
+      await page.getByText(/^Ses [0-9]+%/).waitFor()
+      await click('Sunum')
+      await page.screenshot({ path: 'docs/evidence/tauri-remote.png' })
+      await click('Kapat')
+      peer.permissions(pin, ['file', 'clipboard', 'folder'])
+      await button('Kumanda').waitFor({ state: 'hidden' })
       await click('İzinler')
       await click('Cihazı unut')
       await click('Erişimi şimdi kaldır')
@@ -145,7 +155,7 @@ test(
       assert.equal(child.exitCode, 0)
       await assert.rejects(peer.call(pin, 'hello'), /OFFLINE/)
       t.diagnostic(
-        'PDF bytes and Turkish text matched, preview left directory empty, sync applied once, peer revoked and listener closed.',
+        'PDF bytes and Turkish text matched, preview left directory empty, sync applied once, media volume read, remote hidden on revocation, peer revoked and listener closed.',
       )
     } finally {
       await browser?.close().catch(() => {})

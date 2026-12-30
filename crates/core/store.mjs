@@ -152,6 +152,8 @@ export class TransferStore {
   clearPrivate(transfer) {
     if (transfer.file && path.dirname(transfer.file) === this.cache && fs.existsSync(transfer.file))
       fs.unlinkSync(transfer.file)
+    if (transfer.dir === 'in' && transfer.kind !== 'file')
+      this.run('UPDATE jobs SET file=NULL WHERE id=?', transfer.id)
   }
   change(id, action) {
     const transfer = this.job(id)

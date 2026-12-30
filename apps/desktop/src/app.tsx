@@ -8,7 +8,22 @@ import {
   Settings2,
   Plus,
   FolderOpen,
-  UploadCloud,
+  Search,
+  Presentation,
+  PlayCircle,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  Moon,
+  Square,
+  Play,
+  FileText,
+  FileImage,
+  LockKeyhole,
+  Inbox,
+  Clock3,
+  CheckCircle2,
   ArrowUpRight,
   ArrowDownLeft,
   ShieldCheck,
@@ -24,17 +39,18 @@ import {
   Monitor,
   Power,
   Languages,
-  TabletSmartphone,
 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import protocol from '../../../protocol/v1.json'
+import { BridgeLines, PairArtwork, FolderArtwork } from './artwork'
 import './app.css'
 
 type PairedDevice = {
   pin: string
   name: string
   permissions: string[]
+  remoteGrants: string[]
   seen: number
   port?: number
   auto: boolean
@@ -51,6 +67,8 @@ type Transfer = {
   kind: string
   offset: number
   size: number
+  available: number
+  touched: number
   speed: number
 }
 type DesktopState = {
@@ -78,6 +96,13 @@ let session = sessionStorage.getItem('bridge') || ''
 let english = localStorage.getItem('lang') === 'en'
 const translate = (turkish: string, englishText: string) => (english ? englishText : turkish)
 const labels: Record<string, [string, string]> = {
+  playback: ['Kumanda', 'Remote'],
+  FOCUS: [
+    'Sunumu bilgisayarda öne getir. Komut gönderilmedi.',
+    'Bring the slide show to the foreground. Command rejected.',
+  ],
+  NO_TARGET: ['Etkin bir sunum veya oynatıcı bulunamadı.', 'No active presentation or player found.'],
+  UNSUPPORTED: ['Bu işlem hedefte desteklenmiyor.', 'This action is not supported on the target.'],
   file: ['Dosya', 'Files'],
   clipboard: ['Pano', 'Clipboard'],
   link: ['Bağlantı', 'Links'],
@@ -128,6 +153,137 @@ const callDesktop = (action: string, payload: Data = {}) =>
   native
     ? invoke<Record<string, any>>('bridge', { request: { action, ...payload } })
     : post('/api', JSON.stringify({ action, ...payload }))
+function RemotePanel({ device }: { device: PairedDevice }) {
+  const modes = ['presentation', 'media'].filter((mode) => device.remoteGrants.includes(mode))
+  const [selection, setSelection] = useState(modes[0])
+  const group = modes.includes(selection) ? selection : modes[0]
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [feedback, setFeedback] = useState<Record<string, any>>({})
+  if (!group)
+    return (
+      <p>
+        {translate(
+          'Karşı cihazda sunum veya medya izni gerekli.',
+          'Allow presentations or media on the other device.',
+        )}
+      </p>
+    )
+  const result = feedback[group] || {}
+  const invokeAction = async (op: string) => {
+    if (busy) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const player =
+        group === 'media' && ['toggle', 'next', 'previous', 'forward', 'rewind'].includes(op)
+          ? result.player
+          : undefined
+      const reply = await callDesktop('playback', { group, op, player, pin: device.pin })
+      setFeedback((previous) => ({
+        ...previous,
+        [group]: reply.volume === undefined ? reply : { ...previous[group], ...reply },
+      }))
+    } catch (error) {
+      setFeedback((previous) => ({ ...previous, [group]: {} }))
+      setNotice(statusLabel(error instanceof Error ? error.message : String(error)))
+    } finally {
+      setBusy(false)
+    }
+  }
+  function action(op: string, caption: string, icon?: React.ReactNode) {
+    const ability: Record<string, string> = {
+      next: 'canNext',
+      previous: 'canPrevious',
+      toggle: 'canToggle',
+    }
+    const unsupported = group === 'media' && result[ability[op]] === false
+    return (
+      <button
+        key={op}
+        title={unsupported ? statusLabel('UNSUPPORTED') : undefined}
+        disabled={busy || unsupported}
+        onClick={() => invokeAction(op)}
+      >
+        {icon}
+        {caption}
+      </button>
+    )
+  }
+  return (
+    <div className="remote">
+      <div className="modes">
+        {modes.map((mode) => (
+          <button
+            key={mode}
+            disabled={busy}
+            aria-pressed={mode === group}
+            onClick={() => {
+              setSelection(mode)
+              setNotice('')
+            }}
+          >
+            {mode === 'presentation' ? <Presentation /> : <PlayCircle />}
+            {statusLabel(mode)}
+          </button>
+        ))}
+      </div>
+      <div className="now" aria-live="polite">
+        <small>{device.name}</small>
+        <strong>{result.title || result.name || statusLabel(group)}</strong>
+        {result.slide > 0 && (
+          <span>
+            {translate('Slayt', 'Slide')} {result.slide}
+          </span>
+        )}
+        {result.running === false && <span>{translate('Sunum bitti', 'Slide show ended')}</span>}
+        {result.state && <span>{result.state}</span>}
+        {typeof result.volume === 'number' && (
+          <span>
+            {translate('Ses', 'Volume')} {result.volume}%{' '}
+            {result.muted ? translate('· Sessiz', '· Muted') : ''}
+          </span>
+        )}
+        {busy && <span>{translate('Yanıt bekleniyor…', 'Waiting for response…')}</span>}
+      </div>
+      {notice && <p role="alert">{notice}</p>}
+      <div className="remote-keys">
+        {action('previous', translate('Geri', 'Previous'), <SkipBack />)}
+        {action('next', translate('İleri', 'Next'), <SkipForward />)}
+        {group === 'presentation' ? (
+          <>
+            {action('start', translate('Başlat', 'Start'), <Play />)}
+            {action('exit', translate('Çık', 'Exit'), <Square />)}
+            {action(
+              'black',
+              result.black ? translate('Göster', 'Restore') : translate('Karart', 'Black out'),
+              <Moon />,
+            )}
+          </>
+        ) : (
+          <>
+            {action('toggle', translate('Oynat / duraklat', 'Play / pause'), <PlayCircle />)}
+            {action('volume', translate('Ses düzeyi', 'Volume'), <Volume2 />)}
+            {action('quieter', translate('Sesi azalt', 'Quieter'))}
+            {action('louder', translate('Sesi artır', 'Louder'))}
+            {action(
+              'mute',
+              result.muted ? translate('Sesi aç', 'Unmute') : translate('Sessiz', 'Mute'),
+              <VolumeX />,
+            )}
+            {result.canSeek && (
+              <>
+                {action('rewind', '−10 s')}
+                {action('forward', '+10 s')}
+              </>
+            )}
+          </>
+        )}
+        {action('status', translate('Durumu yenile', 'Refresh'))}
+      </div>
+    </div>
+  )
+}
 function SystemMonitor({ pin }: { pin: string }) {
   const [value, record] = useState<{
     cpu: number | null
@@ -282,26 +438,29 @@ function FolderSyncPanel({
           <option value="receive">{translate('Yalnızca al', 'Receive only')}</option>
         </select>
       </label>
-      {native && (
-        <button
-          disabled={!allowed}
-          onClick={() =>
-            run(async () => {
-              const { dir } = await callDesktop('folderPick')
-              if (dir) setFolder(dir)
-            })
-          }
-        >
-          <FolderOpen />
-          {translate('Klasör seç', 'Pick folder')}
-        </button>
-      )}
-      <input
-        placeholder={translate('Klasörün tam yolu', 'Full folder path')}
-        aria-label={translate('Klasör yolu', 'Folder path')}
-        value={folder}
-        onChange={(e) => setFolder(e.target.value)}
-      />
+      <h3>{translate('Paylaşılan klasör', 'Shared folder')}</h3>
+      <div className="folder-input">
+        {native && (
+          <button
+            disabled={!allowed}
+            onClick={() =>
+              run(async () => {
+                const { dir } = await callDesktop('folderPick')
+                if (dir) setFolder(dir)
+              })
+            }
+          >
+            <FolderOpen />
+            {translate('Klasör seç', 'Pick folder')}
+          </button>
+        )}
+        <input
+          placeholder={translate('Klasörün tam yolu', 'Full folder path')}
+          aria-label={translate('Klasör yolu', 'Folder path')}
+          value={folder}
+          onChange={(e) => setFolder(e.target.value)}
+        />
+      </div>
       <input
         aria-label={translate('Hariç tut', 'Exclusions')}
         value={exclude}
@@ -354,13 +513,17 @@ function FolderSyncPanel({
           {device.changes} {translate('değişiklik önizleme bekliyor.', 'changes await review.')}
         </p>
       )}
-      {plan.map((r, i) => (
-        <p key={i}>{r === '✓' ? translate('Değişiklik yok', 'No changes') : r}</p>
-      ))}
+      <div className="review-list">
+        {plan.map((r, i) => (
+          <p key={i}>{r === '✓' ? translate('Değişiklik yok', 'No changes') : r}</p>
+        ))}
+      </div>
     </>
   )
 }
 function App() {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
   const [desktop, setDesktop] = useState<DesktopState>(),
     [tab, setTab] = useState(0),
     [pin, setSelectedPin] = useState(''),
@@ -541,17 +704,49 @@ function App() {
   const pick = () => (native ? dispatchAction('pick', { pin: targetPin }) : files.current?.click())
   const controlTransfer = (transfer: Transfer, operation: string) =>
     dispatchAction('transfer', { id: transfer.id, operation })
+  const filteredJobs = desktop.jobs.filter((job) => {
+    const name = desktop.peers.find((peer) => peer.pin === job.pin)?.name ?? ''
+    return (
+      (filter === 'all' || filter === job.dir || (filter === 'active' && !isTerminal(job))) &&
+      (job.name + ' ' + name)
+        .toLocaleLowerCase(english ? 'en' : 'tr')
+        .includes(query.trim().toLocaleLowerCase(english ? 'en' : 'tr'))
+    )
+  })
   const rows = (jobs: Transfer[]) =>
     jobs.length ? (
       jobs.map((transfer) => (
-        <div key={transfer.id} className="row">
-          <span className="badge">{transfer.dir === 'in' ? <ArrowDownLeft /> : <ArrowUpRight />}</span>
+        <div key={transfer.id} className="row transfer-row">
+          <span
+            className={
+              'badge type-' +
+              (transfer.kind === 'file'
+                ? /\.pdf$/i.test(transfer.name)
+                  ? 'pdf'
+                  : 'file'
+                : transfer.kind)
+            }
+          >
+            {transfer.kind === 'link' ? (
+              <Link2 />
+            ) : transfer.kind === 'clipboard' ? (
+              <Clipboard />
+            ) : /\.(png|jpe?g|webp|heic)$/i.test(transfer.name) ? (
+              <FileImage />
+            ) : (
+              <FileText />
+            )}
+          </span>
           <div className="grow">
             <strong>{transfer.name}</strong>
             <small>
+              {transfer.dir === 'in' ? (
+                <ArrowDownLeft aria-label={translate('Alınan', 'Received')} />
+              ) : (
+                <ArrowUpRight aria-label={translate('Gönderilen', 'Sent')} />
+              )}
               {desktop.peers.find((deviceInfo) => deviceInfo.pin === transfer.pin)?.name || '—'} ·{' '}
-              {statusLabel(transfer.status)} · {formatBytes(transfer.size)}{' '}
-              {transfer.error && statusLabel(transfer.error)}
+              {formatBytes(transfer.size)} {transfer.error && statusLabel(transfer.error)}
             </small>
             {!isTerminal(transfer) && transfer.size > 0 && (
               <>
@@ -566,6 +761,26 @@ function App() {
                       ' s'}
                 </small>
               </>
+            )}
+          </div>
+          <div className="transfer-meta">
+            <span className={'status ' + transfer.status}>
+              {transfer.status === 'done' ? (
+                <CheckCircle2 />
+              ) : !isTerminal(transfer) ? (
+                <Clock3 />
+              ) : (
+                <X />
+              )}
+              {statusLabel(transfer.status)}
+            </span>
+            {transfer.touched > 0 && (
+              <time dateTime={new Date(transfer.touched).toISOString()}>
+                {new Date(transfer.touched).toLocaleTimeString(english ? 'en-GB' : 'tr-TR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </time>
             )}
           </div>
           {transfer.status === 'pending' ? (
@@ -596,24 +811,30 @@ function App() {
               </>
             )
           )}
-          {transfer.status === 'done' && transfer.dir === 'in' && transfer.kind === 'link' && (
-            <button
-              onClick={() =>
-                runAction(async () => {
-                  preview((await callDesktop('preview', { id: transfer.id })).url)
-                  selectJob(transfer.id)
-                  dialog('preview')
-                })
-              }
-            >
-              {translate('İncele', 'Review')}
-            </button>
-          )}
-          {transfer.status === 'done' && transfer.dir === 'in' && transfer.kind === 'clipboard' && (
-            <button onClick={() => dispatchAction('copy', { id: transfer.id })}>
-              {translate('Panoya kopyala', 'Copy to clipboard')}
-            </button>
-          )}
+          {!!transfer.available &&
+            transfer.status === 'done' &&
+            transfer.dir === 'in' &&
+            transfer.kind === 'link' && (
+              <button
+                onClick={() =>
+                  runAction(async () => {
+                    preview((await callDesktop('preview', { id: transfer.id })).url)
+                    selectJob(transfer.id)
+                    dialog('preview')
+                  })
+                }
+              >
+                {translate('İncele', 'Review')}
+              </button>
+            )}
+          {!!transfer.available &&
+            transfer.status === 'done' &&
+            transfer.dir === 'in' &&
+            transfer.kind === 'clipboard' && (
+              <button onClick={() => dispatchAction('copy', { id: transfer.id })}>
+                {translate('Panoya kopyala', 'Copy to clipboard')}
+              </button>
+            )}
           {desktop.web &&
             transfer.status === 'done' &&
             transfer.dir === 'in' &&
@@ -623,7 +844,12 @@ function App() {
         </div>
       ))
     ) : (
-      <div className="empty">{translate('Henüz aktarım yok.', 'No transfers yet.')}</div>
+      <div className="empty">
+        <Inbox />
+        {tab === 1 && (filter !== 'all' || query)
+          ? translate('Eşleşen aktarım yok.', 'No matching transfers.')
+          : translate('Henüz aktarım yok.', 'No transfers yet.')}
+      </div>
     )
   const issue = (scope: string, id?: string) =>
     runAction(async () => {
@@ -658,7 +884,7 @@ function App() {
     <div className="layout">
       <aside>
         <Logo />
-        <nav>
+        <nav aria-label={translate('Ana menü', 'Main menu')}>
           {sections.map((n, i) => {
             const Icon = icons[i]
             return (
@@ -669,16 +895,41 @@ function App() {
             )
           })}
         </nav>
-        {hostInfo}
+        <div className="side-foot">
+          <BridgeLines />
+          <div className="workstation">
+            <Monitor />
+            <div>
+              <strong>{desktop.name}</strong>
+              <small>{translate('Bu bilgisayar', 'This computer')}</small>
+            </div>
+          </div>
+          {hostInfo}
+        </div>
       </aside>
       <main>
         <header>
           <div>
-            <small>
-              <Monitor />
-              {desktop.name}
-            </small>
             <h1>{sections[tab]}</h1>
+            <small className="subtitle">
+              {
+                [
+                  translate(
+                    'Bağlı cihazlarını ve paylaşım izinlerini yönet.',
+                    'Manage your devices and sharing permissions.',
+                  ),
+                  translate(
+                    'Gönderilen ve alınan dosyaları takip et.',
+                    'Track incoming and outgoing files.',
+                  ),
+                  translate(
+                    'Klasörleri karşılaştır, değişiklikleri incele.',
+                    'Compare folders and review changes.',
+                  ),
+                  translate('Ağ bağlantısı ve uygulama tercihleri.', 'Network and app preferences.'),
+                ][tab]
+              }
+            </small>
           </div>
           {tab === 0 && device && addDeviceButton}
           {tab === 1 && (
@@ -733,11 +984,7 @@ function App() {
         {tab === 0 &&
           (!device ? (
             <div className="intro">
-              <div className="art">
-                <Monitor />
-                <span>•••</span>
-                <TabletSmartphone />
-              </div>
+              <PairArtwork />
               <h2>{translate('Cihazlarını birbirine bağla', 'Connect your devices')}</h2>
               <p>
                 {translate(
@@ -755,124 +1002,149 @@ function App() {
             </div>
           ) : (
             <>
-              <div className="row">
-                <span className="badge">
-                  <MonitorSmartphone />
-                </span>
-                <div className="grow">
-                  <select
-                    aria-label={translate('Hedef', 'Target')}
-                    value={targetPin}
-                    onChange={(e) => setSelectedPin(e.target.value)}
+              <div className="device-card">
+                <div className="row target-row">
+                  <span className="badge device-icon">
+                    <MonitorSmartphone />
+                  </span>
+                  <div className="grow">
+                    <select
+                      aria-label={translate('Hedef', 'Target')}
+                      value={targetPin}
+                      onChange={(e) => setSelectedPin(e.target.value)}
+                    >
+                      {desktop.peers.map((p) => (
+                        <option key={p.pin} value={p.pin}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <small>
+                      <span className={online(device) ? 'online' : 'offline'}>
+                        {online(device)
+                          ? translate('Bağlı', 'Connected')
+                          : translate('Çevrimdışı', 'Offline')}
+                      </span>{' '}
+                      · {device.permissions.map(statusLabel).join(', ') || '—'}
+                    </small>
+                  </div>
+                  {device.remoteGrants.some((permission) =>
+                    ['media', 'presentation'].includes(permission),
+                  ) && (
+                    <button onClick={() => dialog('playback')}>
+                      <PlayCircle />
+                      {statusLabel('playback')}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setConfirmation('')
+                      dialog('permissions')
+                    }}
                   >
-                    {desktop.peers.map((p) => (
-                      <option key={p.pin} value={p.pin}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <small>
-                    {online(device)
-                      ? translate('Bağlı', 'Connected')
-                      : translate('Çevrimdışı', 'Offline')}{' '}
-                    · {device.permissions.map(statusLabel).join(', ') || '—'}
-                  </small>
+                    <ShieldCheck />
+                    {translate('İzinler', 'Permissions')}
+                  </button>
                 </div>
+                {native && dropBatch && dropBatch.names.length > 0 && (
+                  <section>
+                    <strong>{dropBatch.names.join(', ')}</strong>
+                    <p>
+                      {translate('Hedef', 'Destination')} · {device.name}
+                    </p>
+                    <button
+                      className="primary"
+                      disabled={!hasPermission('file') || busy}
+                      onClick={() =>
+                        runAction(async () => {
+                          setBusy(true)
+                          try {
+                            await callDesktop('dropped', { pin: targetPin, batch: dropBatch.batch })
+                          } finally {
+                            setBusy(false)
+                            setBatch(undefined)
+                          }
+                        })
+                      }
+                    >
+                      {translate('Gönder', 'Send')}
+                    </button>
+                    <button onClick={() => setBatch(undefined)}>{translate('İptal', 'Cancel')}</button>
+                  </section>
+                )}
+                <input
+                  type="file"
+                  multiple
+                  ref={files}
+                  hidden
+                  onChange={(e) => {
+                    send(Array.from(e.target.files || []))
+                    e.target.value = ''
+                  }}
+                />
                 <button
-                  onClick={() => {
-                    setConfirmation('')
-                    dialog('permissions')
+                  className={'drop ' + (drag ? 'drag' : '')}
+                  onClick={pick}
+                  disabled={busy || !hasPermission('file')}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    setDrag(true)
+                  }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    setDrag(false)
+                    if (native) pick()
+                    else send(Array.from(e.dataTransfer.files))
                   }}
                 >
-                  <ShieldCheck />
-                  {translate('İzinler', 'Permissions')}
+                  <FolderArtwork />
+                  <span className="drop-copy">
+                    <strong>
+                      {busy
+                        ? translate('Hazırlanıyor…', 'Preparing…')
+                        : translate('Dosyaları buraya bırak', 'Drop files here')}
+                    </strong>
+                    <span className="pick-action">
+                      <FileUp />
+                      {hasPermission('file')
+                        ? translate('Dosya seç', 'Choose files')
+                        : translate('Dosya izni gerekli', 'File permission required')}
+                    </span>
+                  </span>
                 </button>
-              </div>
-              {native && dropBatch && dropBatch.names.length > 0 && (
-                <section>
-                  <strong>{dropBatch.names.join(', ')}</strong>
-                  <p>
-                    {translate('Hedef', 'Destination')} · {device.name}
-                  </p>
+                <div className="tools quick-actions">
                   <button
-                    className="primary"
-                    disabled={!hasPermission('file') || busy}
-                    onClick={() =>
-                      runAction(async () => {
-                        setBusy(true)
-                        try {
-                          await callDesktop('dropped', { pin: targetPin, batch: dropBatch.batch })
-                        } finally {
-                          setBusy(false)
-                          setBatch(undefined)
-                        }
-                      })
+                    aria-label={translate('Panoya gönder', 'Send to clipboard')}
+                    title={
+                      !hasPermission('clipboard')
+                        ? translate('Pano iznini aç', 'Enable clipboard access')
+                        : undefined
                     }
+                    onClick={() => dialog(hasPermission('clipboard') ? 'clipboard' : 'permissions')}
                   >
-                    {translate('Gönder', 'Send')}
+                    <Clipboard />
+                    {translate('Panoya gönder', 'Send to clipboard')}
+                    {!hasPermission('clipboard') && <LockKeyhole />}
                   </button>
-                  <button onClick={() => setBatch(undefined)}>{translate('İptal', 'Cancel')}</button>
-                </section>
-              )}
-              <input
-                type="file"
-                multiple
-                ref={files}
-                hidden
-                onChange={(e) => {
-                  send(Array.from(e.target.files || []))
-                  e.target.value = ''
-                }}
-              />
-              <button
-                className={'drop ' + (drag ? 'drag' : '')}
-                onClick={pick}
-                disabled={busy || !hasPermission('file')}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  setDrag(true)
-                }}
-                onDragLeave={() => setDrag(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setDrag(false)
-                  if (native) pick()
-                  else send(Array.from(e.dataTransfer.files))
-                }}
-              >
-                <UploadCloud />
-                <strong>
-                  {busy
-                    ? translate('Hazırlanıyor…', 'Preparing…')
-                    : translate('Dosyaları buraya bırak', 'Drop files here')}
-                </strong>
-                <span>
-                  {hasPermission('file')
-                    ? translate('veya dosya seç', 'or choose files')
-                    : translate('Dosya izni gerekli', 'File permission required')}
-                </span>
-              </button>
-              {(!hasPermission('clipboard') || !hasPermission('link')) && (
-                <small>
-                  {translate(
-                    'Pano ve bağlantı için cihaz izinlerini kontrol et.',
-                    'Check device permissions for clipboard and links.',
-                  )}
-                </small>
-              )}
-              <div className="tools">
-                <button disabled={!hasPermission('clipboard')} onClick={() => dialog('clipboard')}>
-                  <Clipboard />
-                  {translate('Panoya gönder', 'Send to clipboard')}
-                </button>
-                <button disabled={!hasPermission('link')} onClick={() => dialog('link')}>
-                  <Link2 />
-                  {translate('Bağlantı gönder', 'Send link')}
-                </button>
-                <button onClick={() => dispatchAction('openFolder')}>
-                  <FolderOpen />
-                  {translate('Gelenler', 'Inbox')}
-                </button>
+                  <button
+                    aria-label={translate('Bağlantı gönder', 'Send link')}
+                    title={
+                      !hasPermission('link')
+                        ? translate('Bağlantı iznini aç', 'Enable link access')
+                        : undefined
+                    }
+                    onClick={() => dialog(hasPermission('link') ? 'link' : 'permissions')}
+                  >
+                    <Link2 />
+                    {translate('Bağlantı gönder', 'Send link')}
+                    {!hasPermission('link') && <LockKeyhole />}
+                  </button>
+                  <button onClick={() => dispatchAction('openFolder')}>
+                    <FolderOpen />
+                    {translate('Gelenler', 'Inbox')}
+                  </button>
+                </div>
               </div>
             </>
           ))}
@@ -891,22 +1163,50 @@ function App() {
                 </button>
               )}
             </div>
-            {rows(
-              tab === 0
-                ? desktop.jobs.filter((transfer, i) => i < 5 || transfer.status === 'pending')
-                : desktop.jobs,
+            {tab === 1 && (
+              <div className="filters">
+                <label>
+                  <Search />
+                  <input
+                    type="search"
+                    aria-label={translate('Aktarımlarda ara', 'Search transfers')}
+                    placeholder={translate('Dosya veya cihaz ara', 'Find a file or device')}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                <select
+                  aria-label={translate('Aktarım filtresi', 'Filter transfers')}
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                >
+                  <option value="all">{translate('Tümü', 'All')}</option>
+                  <option value="in">{translate('Alınanlar', 'Received')}</option>
+                  <option value="out">{translate('Gönderilenler', 'Sent')}</option>
+                  <option value="active">{translate('Devam edenler', 'In progress')}</option>
+                </select>
+              </div>
             )}
+            <div className="history">
+              {rows(
+                tab === 0
+                  ? desktop.jobs.filter((transfer, i) => i < 5 || transfer.status === 'pending')
+                  : filteredJobs,
+              )}
+            </div>
           </>
         )}
         {tab === 2 && (
-          <FolderSyncPanel
-            key={(targetPin || '') + (device?.share?.rev || '')}
-            device={device}
-            run={runAction}
-          />
+          <div className="panel sync-panel">
+            <FolderSyncPanel
+              key={(targetPin || '') + (device?.share?.rev || '')}
+              device={device}
+              run={runAction}
+            />
+          </div>
         )}
         {tab === 3 && (
-          <>
+          <div className="panel settings">
             <h2>{translate('Bu bilgisayar', 'This computer')}</h2>
             {hostInfo}
             {native ? (
@@ -1015,7 +1315,7 @@ function App() {
               <Power />
               {translate('Tam çıkış', 'Quit')}
             </button>
-          </>
+          </div>
         )}
       </main>
       <dialog ref={modal} onCancel={() => dialog('')}>
@@ -1120,6 +1420,7 @@ function App() {
             </button>
           </>
         )}
+        {mode === 'playback' && device && <RemotePanel device={device} key={device.pin} />}
         {mode === 'permissions' && device && (
           <>
             <code>{targetPin}</code>
@@ -1214,6 +1515,15 @@ function App() {
               }}
             >
               {translate('Kopyala', 'Copy')}
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                dispatchAction('discard', { id: job })
+                dialog('')
+              }}
+            >
+              {translate('Reddet', 'Decline')}
             </button>
           </>
         )}
