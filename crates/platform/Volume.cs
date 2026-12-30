@@ -1,0 +1,85 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Globalization;
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumerator
+{
+}
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator
+{
+    void EnumAudioEndpoints(int flow, int state, out IntPtr list);
+    void GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+}
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice
+{
+    void Activate(ref Guid iid, uint context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object endpoint);
+}
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume
+{
+    void RegisterControlChangeNotify(IntPtr callback);
+    void UnregisterControlChangeNotify(IntPtr callback);
+    void GetChannelCount(out uint channels);
+    void SetMasterVolumeLevel(float db, ref Guid context);
+    void SetMasterVolumeLevelScalar(float v, ref Guid context);
+    void GetMasterVolumeLevel(out float db);
+    void GetMasterVolumeLevelScalar(out float v);
+    void SetChannelVolumeLevel(uint channel, float db, ref Guid context);
+    void SetChannelVolumeLevelScalar(uint channel, float v, ref Guid context);
+    void GetChannelVolumeLevel(uint channel, out float db);
+    void GetChannelVolumeLevelScalar(uint channel, out float v);
+    void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
+    void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
+
+class AudioEndpoint
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length != 1)
+            return 2;
+        try
+        {
+            IMMDevice device;
+            ((IMMDeviceEnumerator) new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out device);
+            object api;
+            var iid = typeof(IAudioEndpointVolume).GUID;
+            device.Activate(ref iid, 23, IntPtr.Zero, out api);
+            var endpoint = (IAudioEndpointVolume)api;
+            float value;
+            bool mute;
+            endpoint.GetMasterVolumeLevelScalar(out value);
+            endpoint.GetMute(out mute);
+            Guid context = Guid.NewGuid();
+            switch (args[0])
+            {
+            case "volume":
+                break;
+            case "louder":
+                endpoint.SetMasterVolumeLevelScalar(Math.Min(value + 0.05f, 1f), ref context);
+                break;
+            case "quieter":
+                endpoint.SetMasterVolumeLevelScalar(Math.Max(value - 0.05f, 0f), ref context);
+                break;
+            case "mute":
+                endpoint.SetMute(!mute, ref context);
+                break;
+            default:
+                return 2;
+            }
+            endpoint.GetMasterVolumeLevelScalar(out value);
+            endpoint.GetMute(out mute);
+            Console.WriteLine("{\"volume\":" + Math.Round(value * 100).ToString(CultureInfo.InvariantCulture) +
+                              ",\"muted\":" + (mute ? "true" : "false") + "}");
+            return 0;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+}
