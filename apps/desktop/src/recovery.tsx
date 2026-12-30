@@ -4,35 +4,36 @@ import { ArchiveRestore, FolderOpen, History } from 'lucide-react'
 import type turkish from './tr.json'
 
 type Backup = { id: string; root: string; name: string; time: number; state: string }
-type Options = {
-  t: (message: keyof typeof turkish) => string
-  run: (operation: () => Promise<unknown>) => Promise<void>
-  call: (action: string, data?: Record<string, unknown>) => Promise<Record<string, any>>
+type RecoveryPanelProps = {
+  translate: (message: keyof typeof turkish) => string
+  runAction: (operation: () => Promise<unknown>) => Promise<void>
+  callDesktop: (action: string, data?: Record<string, unknown>) => Promise<Record<string, any>>
   native: boolean
 }
 
-export function RecoveryPanel({ t, run, call, native }: Options) {
-  const [items, setItems] = useState<Backup[]>([])
+export function RecoveryPanel({ translate, runAction, callDesktop, native }: RecoveryPanelProps) {
+  const [records, setRecords] = useState<Backup[]>([])
   const [message, setMessage] = useState('')
   const [folder, setFolder] = useState('')
   const [backups, setBackups] = useState<string[]>([])
-  const [selected, setSelected] = useState('')
+  const [selectedBackup, setSelectedBackup] = useState('')
   const [saveAs, setSaveAs] = useState('')
   const [busy, setBusy] = useState(false)
-  const refresh = async () => setItems((await call('recovery', { op: 'list' })).items)
-  const submit = (op: string, extra: Record<string, unknown> = {}) =>
-    run(async () => {
+  const refreshRecords = async () =>
+    setRecords((await callDesktop('recovery', { op: 'list' })).items)
+  const runRecovery = (operation: string, options: Record<string, unknown> = {}) =>
+    runAction(async () => {
       if (busy) return
       setBusy(true)
       setMessage('')
       try {
-        const result = await call('recovery', { op, ...extra })
-        if (op === 'inspect' && !extra.name) {
+        const result = await callDesktop('recovery', { op: operation, ...options })
+        if (operation === 'inspect' && !options.name) {
           setBackups(result.items)
-          if (!result.items.length) setMessage(t('No untracked backups.'))
+          if (!result.items.length) setMessage(translate('No untracked backups.'))
         } else if (result.sha) setMessage(result.size + ' B · SHA-256 ' + result.sha)
         else setMessage(result.items.join(', '))
-        await refresh()
+        await refreshRecords()
       } finally {
         setBusy(false)
       }
@@ -40,47 +41,48 @@ export function RecoveryPanel({ t, run, call, native }: Options) {
   return (
     <details
       className="panel recovery"
-      onToggle={(e) => {
-        if (e.currentTarget.open) void run(refresh)
+      onToggle={(event) => {
+        if (event.currentTarget.open) void runAction(refreshRecords)
       }}
     >
       <summary>
         <History />
-        {t('Local recovery')}
+        {translate('Local recovery')}
       </summary>
       <p>
-        {t(
+        {translate(
           'Restore local versions even after disconnecting or forgetting a device. Existing files are kept.',
         )}
       </p>
-      {items.length === 0 && <small>{t('No recorded backups.')}</small>}
-      {items.map((row) => (
-        <div className="row backup" key={row.id}>
+      {records.length === 0 && <small>{translate('No recorded backups.')}</small>}
+      {records.map((record) => (
+        <div className="row backup" key={record.id}>
           <ArchiveRestore />
           <div className="grow">
-            <strong>{row.name}</strong>
+            <strong>{record.name}</strong>
             <small>
-              {new Date(row.time).toLocaleString(
+              {new Date(record.time).toLocaleString(
                 document.documentElement.lang === 'tr' ? 'tr-TR' : 'en-GB',
               )}{' '}
-              · {row.root}
+              · {record.root}
             </small>
-            {row.state !== 'ready' && <small>{t('Verify folder or contents.')}</small>}
+            {record.state !== 'ready' && <small>{translate('Verify folder or contents.')}</small>}
           </div>
-          <button disabled={busy} onClick={() => submit('restore', { id: row.id })}>
-            {t('Restore')}
+          <button disabled={busy} onClick={() => runRecovery('restore', { id: record.id })}>
+            {translate('Restore')}
           </button>
           {native && (
             <button
               disabled={busy}
               onClick={() =>
-                run(async () => {
-                  const { dir } = await call('folderPick')
-                  if (dir) await submit('restore', { id: row.id, folder: dir })
+                runAction(async () => {
+                  const { dir: selectedFolder } = await callDesktop('folderPick')
+                  if (selectedFolder)
+                    await runRecovery('restore', { id: record.id, folder: selectedFolder })
                 })
               }
             >
-              {t('Locate folder')}
+              {translate('Locate folder')}
             </button>
           )}
         </div>
@@ -88,46 +90,46 @@ export function RecoveryPanel({ t, run, call, native }: Options) {
       <details>
         <summary>
           <FolderOpen />
-          {t('Inspect an untracked backup')}
+          {translate('Inspect an untracked backup')}
         </summary>
         <input
-          aria-label={t('Backup directory')}
+          aria-label={translate('Backup directory')}
           value={folder}
-          onChange={(e) => {
-            setFolder(e.target.value)
+          onChange={(event) => {
+            setFolder(event.target.value)
             setBackups([])
-            setSelected('')
+            setSelectedBackup('')
             setMessage('')
           }}
         />
-        <button disabled={busy || !folder} onClick={() => submit('inspect', { folder })}>
-          {t('Find backups')}
+        <button disabled={busy || !folder} onClick={() => runRecovery('inspect', { folder })}>
+          {translate('Find backups')}
         </button>
         {backups.map((name) => (
           <button
             key={name}
             disabled={busy}
             onClick={() => {
-              setSelected(name)
+              setSelectedBackup(name)
               setSaveAs('')
-              void submit('inspect', { folder, name })
+              void runRecovery('inspect', { folder, name })
             }}
           >
             {name}
           </button>
         ))}
-        {selected && (
+        {selectedBackup && (
           <>
             <input
-              placeholder={t('New filename')}
+              placeholder={translate('New filename')}
               value={saveAs}
-              onChange={(e) => setSaveAs(e.target.value)}
+              onChange={(event) => setSaveAs(event.target.value)}
             />
             <button
               disabled={busy || !saveAs}
-              onClick={() => submit('inspect', { folder, name: selected, saveAs })}
+              onClick={() => runRecovery('inspect', { folder, name: selectedBackup, saveAs })}
             >
-              {t('Save as')}
+              {translate('Save as')}
             </button>
           </>
         )}

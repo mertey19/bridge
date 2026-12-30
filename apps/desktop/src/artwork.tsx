@@ -12,16 +12,20 @@ export function BridgeLines() {
       </g>
       <g stroke="currentColor" opacity=".55">
         <path d="M-2 103L242 87M-2 107L242 91M55 129V23H61V130M199 125V7H205V124" strokeWidth="2" />
-        {Array.from({ length: 24 }, (_, index) => {
-          const x = index * 10
-          const t = (x - 58) / 144
-          const y =
-            x < 58
-              ? 89 - (x / 58) ** 2 * 61
-              : x > 202
-                ? 12 + 1.55 * (x - 202)
-                : (1 - t) ** 2 * 25 + 302 * t * (1 - t) + t * t * 9
-          return <path key={index} d={'M' + x + ' ' + y + 'V' + (103 - x / 15)} />
+        {Array.from({ length: 24 }, (_, cableIndex) => {
+          const cableX = cableIndex * 10
+          const spanFraction = (cableX - 58) / 144
+          const cableY =
+            cableX < 58
+              ? 89 - (cableX / 58) ** 2 * 61
+              : cableX > 202
+                ? 12 + 1.55 * (cableX - 202)
+                : (1 - spanFraction) ** 2 * 25 +
+                  302 * spanFraction * (1 - spanFraction) +
+                  spanFraction * spanFraction * 9
+          return (
+            <path key={cableIndex} d={'M' + cableX + ' ' + cableY + 'V' + (103 - cableX / 15)} />
+          )
         })}
       </g>
       <g fill="#7ddfff">

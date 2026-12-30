@@ -8,8 +8,8 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import { workspace } from './support.mjs'
 
-async function boot(program, root, n) {
-  const webview = path.join(root, 'view-' + n)
+async function launchDesktop(program, root, launchIndex) {
+  const webview = path.join(root, 'view-' + launchIndex)
   const child = spawn(program, [], {
     cwd: path.dirname(program),
     windowsHide: true,
@@ -48,8 +48,8 @@ async function boot(program, root, n) {
     while (!page && Date.now() < deadline) {
       page = browser
         .contexts()
-        .flatMap((ctx) => ctx.pages())
-        .find((p) => p.url().includes('tauri.localhost'))
+        .flatMap((browserContext) => browserContext.pages())
+        .find((candidatePage) => candidatePage.url().includes('tauri.localhost'))
       if (!page) await sleep(125)
     }
     assert.ok(page)
@@ -66,10 +66,10 @@ async function boot(program, root, n) {
 test(
   'Windows package · two complete launches preserve identity and inbox',
   { timeout: 75000 },
-  async (t) => {
+  async (context) => {
     const program = path.resolve(process.env.BRIDGE_EXE || 'target/release/bridge.exe')
     assert.ok(fs.existsSync(program))
-    const root = process.env.BRIDGE_INSTALL_FIXTURE || workspace(t)
+    const root = process.env.BRIDGE_INSTALL_FIXTURE || workspace(context)
     if (process.env.BRIDGE_INSTALL_FIXTURE) {
       assert.equal(process.env.GITHUB_ACTIONS, 'true')
       assert.equal(process.env.BRIDGE_RUNNER, 'github-hosted')
@@ -80,11 +80,11 @@ test(
     const marker = path.join(profile, 'Inbox', 'restart-test.txt')
     const identity = path.join(profile, 'identity.json')
     const before = fs.existsSync(identity) && fs.readFileSync(identity)
-    await boot(program, root, 1)
+    await launchDesktop(program, root, 1)
     const initial = fs.readFileSync(identity)
     if (before) assert.deepEqual(initial, before)
     else fs.writeFileSync(marker, 'test data', { flag: 'wx' })
-    await boot(program, root, 2)
+    await launchDesktop(program, root, 2)
     assert.deepEqual(fs.readFileSync(identity), initial)
     assert.equal(fs.readFileSync(marker, 'utf8'), 'test data')
   },

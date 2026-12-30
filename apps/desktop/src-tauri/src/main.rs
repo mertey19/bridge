@@ -11,12 +11,13 @@ use tauri::{
     tray::TrayIconBuilder,
     Emitter, Manager, State,
 };
+use tauri_plugin_autostart::ManagerExt;
+
 #[derive(Default)]
 struct PendingDrop {
     id: u64,
     paths: Vec<PathBuf>,
 }
-use tauri_plugin_autostart::ManagerExt;
 
 #[tauri::command]
 async fn bridge(
@@ -25,7 +26,7 @@ async fn bridge(
     service: State<'_, Arc<DesktopService>>,
 ) -> Result<Value, String> {
     bridge_core::validate_command(&request)?;
-    let runtime = Arc::clone(service.inner());
+    let desktop_service = Arc::clone(service.inner());
     tauri::async_runtime::spawn_blocking(move || {
         let pin = request["pin"].as_str().unwrap_or_default();
         match request["action"].as_str().unwrap_or_default() {
@@ -34,27 +35,35 @@ async fn bridge(
                 let files = if request["action"] == "pick" {
                     bridge_platform::choose_files()?
                 } else {
-                    let state = app.state::<Mutex<PendingDrop>>();
-                    let mut batch = state.lock().map_err(|_| "BUSY")?;
+                    let drop_state = app.state::<Mutex<PendingDrop>>();
+                    let mut batch = drop_state.lock().map_err(|_| "BUSY")?;
                     if request["batch"].as_u64() != Some(batch.id) || batch.paths.is_empty() {
                         return Err("EXPIRED".into());
                     }
                     std::mem::take(&mut batch.paths)
                 };
-                let image = request["action"] == "pick" && request["kind"] == "clipboard";
-                if image && files.len() > 1 {
+                let is_clipboard_image =
+                    request["action"] == "pick" && request["kind"] == "clipboard";
+                if is_clipboard_image && files.len() > 1 {
                     return Err("INVALID".into());
                 }
                 for file in files {
                     bridge_core::validate_local_path(&file, false)?;
-                    let name = file.file_name().and_then(|s| s.to_str()).ok_or("INVALID")?;
-                    if image && !name.to_ascii_lowercase().ends_with(".png") {
+                    let name = file
+                        .file_name()
+                        .and_then(|file_name| file_name.to_str())
+                        .ok_or("INVALID")?;
+                    if is_clipboard_image && !name.to_ascii_lowercase().ends_with(".png") {
                         return Err("INVALID".into());
                     }
-                    runtime.upload(
+                    desktop_service.upload(
                         pin,
                         name,
-                        if image { "clipboard" } else { "file" },
+                        if is_clipboard_image {
+                            "clipboard"
+                        } else {
+                            "file"
+                        },
                         std::fs::File::open(&file).map_err(|_| "DENIED")?.into(),
                     )?;
                 }
@@ -65,7 +74,7 @@ async fn bridge(
                 if !matches!(kind, "clipboard" | "link") {
                     return Err("DENIED".into());
                 }
-                runtime.upload(
+                desktop_service.upload(
                     pin,
                     "Bridge.txt",
                     kind,
@@ -73,22 +82,22 @@ async fn bridge(
                 )
             }
             "tray" => {
-                let result = runtime.send(request.clone())?;
+                let result = desktop_service.send(request.clone())?;
                 app.state::<AtomicBool>()
                     .store(request["value"] == true, Ordering::Relaxed);
                 Ok(result)
             }
             "state" => {
-                let mut current = runtime.send(request)?;
+                let mut current = desktop_service.send(request)?;
                 current["startup"] = json!(app.autolaunch().is_enabled().unwrap_or(false));
                 Ok(current)
             }
             "startup" => {
-                let auto = app.autolaunch();
+                let autostart = app.autolaunch();
                 (if request["value"] == true {
-                    auto.enable()
+                    autostart.enable()
                 } else {
-                    auto.disable()
+                    autostart.disable()
                 })
                 .map_err(|_| "DENIED")?;
                 Ok(json!({}))
@@ -97,7 +106,7 @@ async fn bridge(
                 app.exit(0);
                 Ok(json!({}))
             }
-            _ => runtime.send(request),
+            _ => desktop_service.send(request),
         }
     })
     .await
@@ -109,16 +118,16 @@ fn main() {
         .manage(AtomicBool::new(false))
         .manage(Mutex::new(PendingDrop::default()))
         .setup(|app| {
-            let entry = app
+            let server_script = app
                 .path()
                 .resource_dir()?
                 .join("runtime/apps/desktop/server.mjs");
-            let service = DesktopService::launch(&entry).map_err(std::io::Error::other)?;
-            let initial = service
+            let service = DesktopService::launch(&server_script).map_err(std::io::Error::other)?;
+            let initial_state = service
                 .send(json!({"action":"state"}))
                 .map_err(std::io::Error::other)?;
             app.state::<AtomicBool>()
-                .store(initial["tray"] == true, Ordering::Relaxed);
+                .store(initial_state["tray"] == true, Ordering::Relaxed);
             app.manage(Arc::new(service));
             let show = MenuItem::with_id(app, "show", "Bridge", true, None::<&str>)?;
             let send = MenuItem::with_id(app, "send", "Send a file", true, None::<&str>)?;
@@ -151,8 +160,8 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                let queue = window.state::<Mutex<PendingDrop>>();
-                if let Ok(mut batch) = queue.lock() {
+                let drop_state = window.state::<Mutex<PendingDrop>>();
+                if let Ok(mut batch) = drop_state.lock() {
                     batch.id = batch.id.wrapping_add(1);
                     batch.paths = paths.iter().take(129).cloned().collect();
                     if paths.len() > 128
@@ -165,8 +174,8 @@ fn main() {
                     let names: Vec<_> = batch
                         .paths
                         .iter()
-                        .filter_map(|p| p.file_name())
-                        .map(|s| s.to_string_lossy().into_owned())
+                        .filter_map(|path| path.file_name())
+                        .map(|file_name| file_name.to_string_lossy().into_owned())
                         .collect();
                     let _ = window.emit("bridge-drop", json!({"batch":batch.id,"names":names}));
                 };

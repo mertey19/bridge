@@ -94,13 +94,13 @@ type DesktopState = {
   control?: { name: string; id: string; status: string }
 }
 type PairingInvite = { host: string; port: number; token: string; expires: number; pin: string }
-type Data = Record<string, unknown>
+type CommandPayload = Record<string, unknown>
 const native = '__TAURI_INTERNALS__' in window
 let session = sessionStorage.getItem('bridge') || ''
 let english = localStorage.getItem('lang') !== 'tr'
 type Message = keyof typeof turkish
 const translate = (message: Message) => (english ? message : turkish[message])
-const labels: Record<string, Message> = {
+const statusLabels: Record<string, Message> = {
   copied: 'Copied to clipboard',
   saved: 'Saved to inbox',
   used: 'Used',
@@ -144,27 +144,28 @@ const labels: Record<string, Message> = {
   BUSY: 'Busy. Retry.',
   TOO_LARGE: 'Size limit exceeded. Select up to 256 files per folder.',
 }
-const statusLabel = (k: string) => (labels[k] ? translate(labels[k]) : k)
-const formatBytes = (n: number) =>
-  n < 1024
-    ? n + ' B'
-    : n < 1048576
-      ? (n / 1024).toFixed(1) + ' KiB'
-      : (n / 1048576).toFixed(1) + ' MiB'
-async function post(path: string, body: BodyInit, headers: Record<string, string> = {}) {
-  const r = await fetch(path, {
+const statusLabel = (status: string) =>
+  statusLabels[status] ? translate(statusLabels[status]) : status
+const formatBytes = (bytes: number) =>
+  bytes < 1024
+    ? bytes + ' B'
+    : bytes < 1048576
+      ? (bytes / 1024).toFixed(1) + ' KiB'
+      : (bytes / 1048576).toFixed(1) + ' MiB'
+async function postToDesktop(path: string, body: BodyInit, headers: Record<string, string> = {}) {
+  const response = await fetch(path, {
     method: 'POST',
     body,
     headers: { Authorization: 'Bearer ' + session, ...headers },
   })
-  const result = await r.json()
-  if (!r.ok) throw Error(result.error)
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error)
   return result
 }
-const callDesktop = (action: string, payload: Data = {}) =>
+const callDesktop = (action: string, payload: CommandPayload = {}) =>
   native
     ? invoke<Record<string, any>>('bridge', { request: { action, ...payload } })
-    : post('/api', JSON.stringify({ action, ...payload }))
+    : postToDesktop('/api', JSON.stringify({ action, ...payload }))
 function RemotePanel({ device }: { device: PairedDevice }) {
   const modes = ['presentation', 'media'].filter((mode) => device.remoteGrants.includes(mode))
   const [selection, setSelection] = useState(modes[0])
@@ -173,17 +174,17 @@ function RemotePanel({ device }: { device: PairedDevice }) {
   const [notice, setNotice] = useState('')
   const [feedback, setFeedback] = useState<Record<string, any>>({})
   if (!group) return <p>{translate('Allow presentations or media on the other device.')}</p>
-  const result = feedback[group] || {}
-  const invokeAction = async (op: string) => {
+  const playerState = feedback[group] || {}
+  const sendPlaybackCommand = async (operation: string) => {
     if (busy) return
     setBusy(true)
     setNotice('')
     try {
       const player =
-        group === 'media' && ['toggle', 'next', 'previous', 'forward', 'rewind'].includes(op)
-          ? result.player
+        group === 'media' && ['toggle', 'next', 'previous', 'forward', 'rewind'].includes(operation)
+          ? playerState.player
           : undefined
-      const reply = await callDesktop('playback', { group, op, player, pin: device.pin })
+      const reply = await callDesktop('playback', { group, op: operation, player, pin: device.pin })
       setFeedback((previous) => ({
         ...previous,
         [group]: reply.volume === undefined ? reply : { ...previous[group], ...reply },
@@ -195,19 +196,19 @@ function RemotePanel({ device }: { device: PairedDevice }) {
       setBusy(false)
     }
   }
-  function action(op: string, caption: string, icon?: React.ReactNode) {
-    const ability: Record<string, string> = {
+  function playbackButton(operation: string, caption: string, icon?: React.ReactNode) {
+    const capabilityByOperation: Record<string, string> = {
       next: 'canNext',
       previous: 'canPrevious',
       toggle: 'canToggle',
     }
-    const unsupported = group === 'media' && result[ability[op]] === false
+    const unsupported = group === 'media' && playerState[capabilityByOperation[operation]] === false
     return (
       <button
-        key={op}
+        key={operation}
         title={unsupported ? statusLabel('UNSUPPORTED') : undefined}
         disabled={busy || unsupported}
-        onClick={() => invokeAction(op)}
+        onClick={() => sendPlaybackCommand(operation)}
       >
         {icon}
         {caption}
@@ -234,57 +235,62 @@ function RemotePanel({ device }: { device: PairedDevice }) {
       </div>
       <div className="now" aria-live="polite">
         <small>{device.name}</small>
-        <strong>{result.title || result.name || statusLabel(group)}</strong>
-        {result.slide > 0 && (
+        <strong>{playerState.title || playerState.name || statusLabel(group)}</strong>
+        {playerState.slide > 0 && (
           <span>
-            {translate('Slide')} {result.slide}
+            {translate('Slide')} {playerState.slide}
           </span>
         )}
-        {result.running === false && <span>{translate('Slide show ended')}</span>}
-        {result.state && <span>{result.state}</span>}
-        {typeof result.volume === 'number' && (
+        {playerState.running === false && <span>{translate('Slide show ended')}</span>}
+        {playerState.state && <span>{playerState.state}</span>}
+        {typeof playerState.volume === 'number' && (
           <span>
-            {translate('Volume')} {result.volume}% {result.muted ? translate('· Muted') : ''}
+            {translate('Volume')} {playerState.volume}%{' '}
+            {playerState.muted ? translate('· Muted') : ''}
           </span>
         )}
         {busy && <span>{translate('Waiting for response…')}</span>}
       </div>
       {notice && <p role="alert">{notice}</p>}
       <div className="remote-keys">
-        {action('previous', translate('Previous'), <SkipBack />)}
-        {action('next', translate('Next'), <SkipForward />)}
+        {playbackButton('previous', translate('Previous'), <SkipBack />)}
+        {playbackButton('next', translate('Next'), <SkipForward />)}
         {group === 'presentation' ? (
           <>
-            {action('start', translate('Start'), <Play />)}
-            {action('exit', translate('Exit'), <Square />)}
-            {action(
+            {playbackButton('start', translate('Start'), <Play />)}
+            {playbackButton('exit', translate('Exit'), <Square />)}
+            {playbackButton(
               'black',
-              result.black ? translate('Show slide') : translate('Black out'),
+              playerState.black ? translate('Show slide') : translate('Black out'),
               <Moon />,
             )}
           </>
         ) : (
           <>
-            {action('toggle', translate('Play / pause'), <PlayCircle />)}
-            {action('volume', translate('Volume level'), <Volume2 />)}
-            {action('quieter', translate('Quieter'))}
-            {action('louder', translate('Louder'))}
-            {action('mute', result.muted ? translate('Unmute') : translate('Mute'), <VolumeX />)}
-            {result.canSeek && (
+            {playbackButton('toggle', translate('Play / pause'), <PlayCircle />)}
+            {playbackButton('volume', translate('Volume level'), <Volume2 />)}
+            {playbackButton('quieter', translate('Quieter'))}
+            {playbackButton('louder', translate('Louder'))}
+            {playbackButton(
+              'mute',
+              playerState.muted ? translate('Unmute') : translate('Mute'),
+              <VolumeX />,
+            )}
+            {playerState.canSeek && (
               <>
-                {action('rewind', '−10 s')}
-                {action('forward', '+10 s')}
+                {playbackButton('rewind', '−10 s')}
+                {playbackButton('forward', '+10 s')}
               </>
             )}
           </>
         )}
-        {action('status', translate('Refresh'))}
+        {playbackButton('status', translate('Refresh'))}
       </div>
     </div>
   )
 }
 function SystemMonitor({ pin }: { pin: string }) {
-  const [value, record] = useState<{
+  const [metrics, setMetrics] = useState<{
     cpu: number | null
     gpu: number | null
     gpuStatus: string
@@ -297,67 +303,70 @@ function SystemMonitor({ pin }: { pin: string }) {
     at: number
     source: string
   }>()
-  const [stale, mark] = useState(false)
+  const [stale, setStale] = useState(false)
   useEffect(() => {
-    let live = true,
-      timer: number
+    let isMounted = true,
+      refreshTimer: number
     const refresh = async () => {
       try {
         if (document.visibilityState === 'visible') {
-          const r = await callDesktop('monitor', { pin })
-          if (live) {
-            if (!Number.isFinite(r.at) || Math.abs(Date.now() - r.at) > 15000) mark(true)
+          const sample = await callDesktop('monitor', { pin })
+          if (isMounted) {
+            if (!Number.isFinite(sample.at) || Math.abs(Date.now() - sample.at) > 15000)
+              setStale(true)
             else {
-              record(r)
-              mark(false)
+              setMetrics(sample)
+              setStale(false)
             }
           }
-        } else if (live) mark(true)
+        } else if (isMounted) setStale(true)
       } catch {
-        if (live) mark(true)
+        if (isMounted) setStale(true)
       }
-      if (live) timer = window.setTimeout(refresh, 1800)
+      if (isMounted) refreshTimer = window.setTimeout(refresh, 1800)
     }
     refresh()
     return () => {
-      live = false
-      clearTimeout(timer)
+      isMounted = false
+      clearTimeout(refreshTimer)
     }
   }, [pin])
   return (
     <div aria-live="polite">
       {stale ? (
         <p>{translate('Offline or monitoring permission required')}</p>
-      ) : value ? (
+      ) : metrics ? (
         <>
           <p>
-            CPU {value.cpu?.toFixed(1) ?? '—'}% · RAM {formatBytes(value.ram)} /{' '}
-            {formatBytes(value.ramTotal)}
+            CPU {metrics.cpu?.toFixed(1) ?? '—'}% · RAM {formatBytes(metrics.ram)} /{' '}
+            {formatBytes(metrics.ramTotal)}
           </p>
           <p>
-            {translate('Disk')} {formatBytes(value.disk)} / {formatBytes(value.diskTotal)}
+            {translate('Disk')} {formatBytes(metrics.disk)} / {formatBytes(metrics.diskTotal)}
           </p>
           <p>
             GPU ·{' '}
-            {value.gpu === null || value.gpu === undefined
-              ? value.gpuStatus === 'permission'
+            {metrics.gpu === null || metrics.gpu === undefined
+              ? metrics.gpuStatus === 'permission'
                 ? translate('Permission required')
                 : translate('Unsupported')
-              : value.gpu.toFixed(1) + '%'}
+              : metrics.gpu.toFixed(1) + '%'}
           </p>
-          {value.gpuAt && (
+          {metrics.gpuAt && (
             <small>
-              {value.gpuSource} ·{' '}
-              {new Date(value.gpuAt).toLocaleTimeString(english ? 'en-GB' : 'tr-TR')}
+              {metrics.gpuSource} ·{' '}
+              {new Date(metrics.gpuAt).toLocaleTimeString(english ? 'en-GB' : 'tr-TR')}
             </small>
           )}
           <small>{translate('Temperature unsupported')}</small>
-          <small>{value.source}</small>
+          <small>{metrics.source}</small>
         </>
       ) : (
         <p>{translate('Sampling…')}</p>
       )}
-      {value && <small>{new Date(value.at).toLocaleTimeString(english ? 'en-GB' : 'tr-TR')}</small>}
+      {metrics && (
+        <small>{new Date(metrics.at).toLocaleTimeString(english ? 'en-GB' : 'tr-TR')}</small>
+      )}
     </div>
   )
 }
@@ -372,22 +381,22 @@ function Logo() {
 }
 function FolderSyncPanel({
   device,
-  run,
+  runAction,
 }: {
   device?: PairedDevice
-  run: (operation: () => Promise<unknown>) => Promise<void>
+  runAction: (operation: () => Promise<unknown>) => Promise<void>
 }) {
-  const current = device?.share
-  const [direction, setDirection] = useState(current?.mode || 'both')
-  const [folder, setFolder] = useState(current?.dir || '')
-  const [exclude, setExclude] = useState(current?.exclude.join(', ') || '')
-  const [remove, setRemove] = useState(false)
+  const currentShare = device?.share
+  const [direction, setDirection] = useState(currentShare?.mode || 'both')
+  const [folder, setFolder] = useState(currentShare?.dir || '')
+  const [exclude, setExclude] = useState(currentShare?.exclude.join(', ') || '')
+  const [allowRemove, setAllowRemove] = useState(false)
   const [busy, setBusy] = useState(false)
   const [plan, setPlan] = useState<string[]>([])
   const [reviewed, setReviewed] = useState(false)
   const [restoreMissing, setRestoreMissing] = useState(false)
   const [decisions, setDecisions] = useState<Record<string, string>>({})
-  const names: Record<string, string> = {
+  const changeLabels: Record<string, string> = {
     '+': translate('Add'),
     '↻': translate('Replace'),
     '≠': translate('Conflict · Versions differ'),
@@ -399,38 +408,49 @@ function FolderSyncPanel({
     '↶': translate('Recovery'),
   }
   const allowed = device?.permissions.includes('folder')
-  const changed =
-    !current ||
-    direction !== current.mode ||
-    folder !== current.dir ||
-    exclude !== current.exclude.join(', ')
+  const settingsChanged =
+    !currentShare ||
+    direction !== currentShare.mode ||
+    folder !== currentShare.dir ||
+    exclude !== currentShare.exclude.join(', ')
   useEffect(() => {
     setPlan([])
     setReviewed(false)
     setDecisions({})
-  }, [direction, folder, exclude, remove, current?.paused, allowed])
-  const execute = (op: string) =>
-    run(async () => {
+  }, [direction, folder, exclude, allowRemove, currentShare?.paused, allowed])
+  const canReview =
+    currentShare && !settingsChanged && !currentShare.paused && direction !== 'source'
+  const syncActions = [
+    { operation: 'select', label: translate('Save'), disabled: false },
+    { operation: 'preview', label: translate('Preview'), disabled: !canReview },
+    { operation: 'apply', label: translate('Apply'), disabled: !canReview || !reviewed },
+    { operation: 'undo', label: translate('Undo'), disabled: !canReview },
+    currentShare?.paused
+      ? { operation: 'resume', label: translate('Resume'), disabled: false }
+      : { operation: 'pause', label: translate('Pause'), disabled: !currentShare },
+  ]
+  const runSync = (operation: string) =>
+    runAction(async () => {
       setBusy(true)
       setReviewed(false)
       try {
         const result = await callDesktop('sync', {
-          op,
+          op: operation,
           folder,
           pin: device?.pin,
           mode: direction,
           exclude: exclude
             .split(',')
-            .map((x) => x.trim())
+            .map((pattern) => pattern.trim())
             .filter(Boolean),
-          allowRemove: remove,
+          allowRemove,
           restoreMissing,
-          decisions: op === 'apply' ? decisions : {},
+          decisions: operation === 'apply' ? decisions : {},
         })
         setDecisions({})
-        if (op === 'preview') setRestoreMissing(false)
+        if (operation === 'preview') setRestoreMissing(false)
         setPlan(result.items)
-        setReviewed(op === 'preview')
+        setReviewed(operation === 'preview')
       } finally {
         setBusy(false)
       }
@@ -447,7 +467,7 @@ function FolderSyncPanel({
       </p>
       <label>
         {translate('Direction')}
-        <select value={direction} onChange={(e) => setDirection(e.target.value)}>
+        <select value={direction} onChange={(event) => setDirection(event.target.value)}>
           <option value="both">{translate('Two-way')}</option>
           <option value="source">{translate('Send only')}</option>
           <option value="receive">{translate('Receive only')}</option>
@@ -459,9 +479,9 @@ function FolderSyncPanel({
           <button
             disabled={!allowed}
             onClick={() =>
-              run(async () => {
-                const { dir } = await callDesktop('folderPick')
-                if (dir) setFolder(dir)
+              runAction(async () => {
+                const { dir: selectedFolder } = await callDesktop('folderPick')
+                if (selectedFolder) setFolder(selectedFolder)
               })
             }
           >
@@ -473,81 +493,72 @@ function FolderSyncPanel({
           placeholder={translate('Full folder path')}
           aria-label={translate('Folder path')}
           value={folder}
-          onChange={(e) => setFolder(e.target.value)}
+          onChange={(event) => setFolder(event.target.value)}
         />
       </div>
       <input
         aria-label={translate('Exclusions')}
         value={exclude}
         placeholder={translate('Excluded names, comma separated')}
-        onChange={(e) => setExclude(e.target.value)}
+        onChange={(event) => setExclude(event.target.value)}
       />
       <label>
-        <input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={allowRemove}
+          onChange={(event) => setAllowRemove(event.target.checked)}
+        />
         {translate('Move unchanged files deleted at the source to recovery')}
       </label>
       <div className="tools">
-        {['select', 'preview', 'apply', 'undo', current?.paused ? 'resume' : 'pause'].map(
-          (op, i) => (
-            <button
-              key={op}
-              className={i === 2 ? 'primary' : ''}
-              disabled={
-                busy ||
-                !allowed ||
-                !folder ||
-                (i === 2 && !reviewed) ||
-                (i > 0 && !current) ||
-                (i > 0 && i < 4 && (changed || current?.paused || direction === 'source'))
-              }
-              onClick={() => execute(op)}
-            >
-              {
-                [
-                  translate('Save'),
-                  translate('Preview'),
-                  translate('Apply'),
-                  translate('Undo'),
-                  op === 'resume' ? translate('Resume') : translate('Pause'),
-                ][i]
-              }
-            </button>
-          ),
-        )}
+        {syncActions.map(({ operation, label, disabled }) => (
+          <button
+            key={operation}
+            className={operation === 'apply' ? 'primary' : ''}
+            disabled={busy || !allowed || !folder || disabled}
+            onClick={() => runSync(operation)}
+          >
+            {label}
+          </button>
+        ))}
         {reviewed && (
-          <button disabled={busy} onClick={() => execute('reject')}>
+          <button disabled={busy} onClick={() => runSync('reject')}>
             {translate('Reject plan')}
           </button>
         )}
       </div>
-      {current && !changed && (
-        <small>{current.paused ? translate('Paused') : translate('Sharing enabled')}</small>
+      {currentShare && !settingsChanged && (
+        <small>{currentShare.paused ? translate('Paused') : translate('Sharing enabled')}</small>
       )}
-      {!changed && !!device?.changes && !reviewed && (
+      {!settingsChanged && !!device?.changes && !reviewed && (
         <p role="status">
           {device.changes} {translate('changes await review.')}
         </p>
       )}
-      {reviewed && plan.some((r) => r.startsWith('? ')) && (
+      {reviewed && plan.some((change) => change.startsWith('? ')) && (
         <label>
           <input
             type="checkbox"
             checked={restoreMissing}
-            onChange={(e) => setRestoreMissing(e.target.checked)}
+            onChange={(event) => setRestoreMissing(event.target.checked)}
           />
           {translate('Restore missing files. Leave unchecked to skip them.')}
         </label>
       )}
       <div className="review-list">
-        {plan.map((r, i) => (
-          <p key={i}>
-            {r !== '✓' && names[r[0]] && <b>{names[r[0]]}</b>}
-            <span>{r === '✓' ? translate('No changes') : r}</span>
-            {reviewed && r.startsWith('≠ ') && (
+        {plan.map((change, index) => (
+          <p key={index}>
+            {change !== '✓' && changeLabels[change[0]] && <b>{changeLabels[change[0]]}</b>}
+            <span>{change === '✓' ? translate('No changes') : change}</span>
+            {reviewed && change.startsWith('≠ ') && (
               <select
-                aria-label={translate('Resolve conflict') + ' · ' + r.slice(2)}
-                value={Object.hasOwn(decisions, r.slice(2)) ? decisions[r.slice(2)] : 'both'}
-                onChange={(e) => setDecisions({ ...decisions, [r.slice(2)]: e.target.value })}
+                aria-label={translate('Resolve conflict') + ' · ' + change.slice(2)}
+                value={
+                  Object.hasOwn(decisions, change.slice(2)) ? decisions[change.slice(2)] : 'both'
+                }
+                onChange={(event) =>
+                  setDecisions({ ...decisions, [change.slice(2)]: event.target.value })
+                }
               >
                 <option value="both">{translate('Keep both · separate copy')}</option>
                 <option value="local">{translate('Keep local version')}</option>
@@ -557,7 +568,7 @@ function FolderSyncPanel({
           </p>
         ))}
       </div>
-      {reviewed && plan.some((r) => r.startsWith('≠ ')) && (
+      {reviewed && plan.some((change) => change.startsWith('≠ ')) && (
         <small>
           {translate(
             'To keep this version, review and accept it on the other device. Keeping both leaves the conflict visible.',
@@ -567,48 +578,70 @@ function FolderSyncPanel({
     </>
   )
 }
+const sections = {
+  devices: {
+    icon: MonitorSmartphone,
+    title: 'Devices',
+    subtitle: 'Manage your devices and sharing permissions.',
+  },
+  transfers: {
+    icon: ArrowLeftRight,
+    title: 'Transfers',
+    subtitle: 'Track incoming and outgoing files.',
+  },
+  sync: { icon: FolderSync, title: 'Sync', subtitle: 'Compare folders and review changes.' },
+  settings: { icon: Settings2, title: 'Settings', subtitle: 'Network and app preferences.' },
+} as const
+type Section = keyof typeof sections
+const navigation = Object.keys(sections) as Section[]
+
 function App() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [desktop, setDesktop] = useState<DesktopState>(),
-    [tab, setTab] = useState(0),
-    [pin, setSelectedPin] = useState(''),
-    [mode, setMode] = useState(''),
+    [tab, setTab] = useState<Section>('devices'),
+    [selectedPin, setSelectedPin] = useState(''),
+    [dialogMode, setDialogMode] = useState(''),
     [error, setError] = useState(''),
     [invite, setInvite] = useState<PairingInvite>(),
-    [field, setField] = useState(''),
+    [dialogInput, setDialogInput] = useState(''),
     [code, setCode] = useState(''),
     [loggedIn, setLoggedIn] = useState(native || !!session),
-    [drag, setDrag] = useState(false),
-    [link, preview] = useState(''),
-    [job, selectJob] = useState(''),
+    [isDragging, setIsDragging] = useState(false),
+    [previewUrl, setPreviewUrl] = useState(''),
+    [previewTransferId, setPreviewTransferId] = useState(''),
     [busy, setBusy] = useState(false),
     [ticket, setTicket] = useState(''),
-    [confirm, setConfirmation] = useState(''),
-    [dropBatch, setBatch] = useState<{ batch: number; names: string[] }>(),
-    [language, setEnglish] = useState(english)
-  const [detail, setDetail] = useState('')
+    [confirmation, setConfirmation] = useState(''),
+    [dropBatch, setDropBatch] = useState<{ batch: number; names: string[] }>(),
+    [isEnglish, setEnglish] = useState(english)
+  const [expandedTransferId, setExpandedTransferId] = useState('')
   const [address, setAddress] = useState('')
-  const imageFile = useRef<HTMLInputElement>(null)
-  const currentTarget = useRef('')
+  const imageInput = useRef<HTMLInputElement>(null)
+  const targetPinRef = useRef('')
   const stateRequest = useRef(0)
-  const selected =
-    desktop?.peers.find((p) => p.pin === (pin || desktop.last))?.pin || desktop?.peers[0]?.pin || ''
+  const activePin =
+    desktop?.peers.find((peer) => peer.pin === (selectedPin || desktop.last))?.pin ||
+    desktop?.peers[0]?.pin ||
+    ''
   useEffect(() => {
-    currentTarget.current = selected
-    setMode('')
-    setField('')
+    targetPinRef.current = activePin
+    setDialogMode('')
+    setDialogInput('')
     setAddress('')
-    preview('')
-    selectJob('')
-  }, [selected])
+    setPreviewUrl('')
+    setPreviewTransferId('')
+  }, [activePin])
   useEffect(() => {
-    if (mode === 'preview' && !desktop?.jobs.some((t) => t.id === job && t.available)) {
-      setMode('')
-      preview('')
+    if (
+      dialogMode === 'preview' &&
+      !desktop?.jobs.some((transfer) => transfer.id === previewTransferId && transfer.available)
+    ) {
+      setDialogMode('')
+      setPreviewUrl('')
     }
-  }, [desktop, job, mode])
-  const files = useRef<HTMLInputElement>(null)
+  }, [desktop, previewTransferId, dialogMode])
+  const fileInput = useRef<HTMLInputElement>(null)
   const modal = useRef<HTMLDialogElement>(null)
   const refreshState = async () => {
     const sequence = ++stateRequest.current
@@ -616,70 +649,71 @@ function App() {
     if (sequence !== stateRequest.current) return
     setDesktop(state)
     if (state.pending.length || state.control?.status === 'pending') {
-      setMode('')
+      setDialogMode('')
       setInvite(undefined)
     }
   }
-  const report = (e: unknown) => setError(statusLabel(e instanceof Error ? e.message : String(e)))
+  const reportError = (cause: unknown) =>
+    setError(statusLabel(cause instanceof Error ? cause.message : String(cause)))
   async function runAction(operation: () => Promise<unknown>) {
     try {
       setError('')
       await operation()
       if (loggedIn) await refreshState()
-    } catch (e) {
-      report(e)
+    } catch (cause) {
+      reportError(cause)
     }
   }
-  const dispatchAction = (action: string, payload: Data = {}) =>
+  const dispatchAction = (action: string, payload: CommandPayload = {}) =>
     runAction(() => callDesktop(action, payload))
   useEffect(() => {
     if (!native) return
     const listeners = [
       listen<{ batch: number; names: string[] }>('bridge-drop', ({ payload }) => {
-        setBatch(payload)
-        setTab(0)
+        setDropBatch(payload)
+        setTab('devices')
         if (!payload.names.length) setError(translate('Select up to 128 regular files.'))
       }),
       listen('bridge-send', () => {
-        setTab(0)
-        setMode('')
-        setBatch(undefined)
+        setTab('devices')
+        setDialogMode('')
+        setDropBatch(undefined)
         document.querySelector<HTMLButtonElement>('.drop')?.focus()
       }),
     ]
     return () => {
-      for (const listener of listeners) void listener.then((stop) => stop())
+      for (const listener of listeners) void listener.then((unsubscribe) => unsubscribe())
     }
   }, [])
   useEffect(() => {
     if (!loggedIn) return
     const refresh = () =>
-      refreshState().catch((e) => {
-        if (!native && e.message === 'DENIED') {
+      refreshState().catch((cause) => {
+        if (!native && cause.message === 'DENIED') {
           sessionStorage.clear()
           setLoggedIn(false)
         }
-        report(e)
+        reportError(cause)
       })
     refresh()
     const timer = setInterval(refresh, 1200)
     return () => clearInterval(timer)
   }, [loggedIn])
   useEffect(() => {
-    document.documentElement.lang = language ? 'en' : 'tr'
-  }, [language])
+    document.documentElement.lang = isEnglish ? 'en' : 'tr'
+  }, [isEnglish])
   useEffect(() => {
-    if (mode) {
+    if (dialogMode) {
       modal.current?.showModal()
     } else modal.current?.close()
-  }, [mode])
-  function dialog(m: string) {
-    setField('')
+  }, [dialogMode])
+  function switchDialog(nextMode: string) {
+    setDialogInput('')
     setInvite(undefined)
     setError('')
-    setMode(m)
+    setDialogMode(nextMode)
   }
-  const switchLang = () => {
+  const toggleLanguage = () => {
     english = !english
     setEnglish(english)
     localStorage.setItem('lang', english ? 'en' : 'tr')
@@ -697,10 +731,10 @@ function App() {
       <div className="center">
         <form
           className="login"
-          onSubmit={(e) => {
-            e.preventDefault()
+          onSubmit={(event) => {
+            event.preventDefault()
             runAction(async () => {
-              session = (await post('/login', JSON.stringify({ code }))).key
+              session = (await postToDesktop('/login', JSON.stringify({ code }))).key
               sessionStorage.setItem('bridge', session)
               setCode('')
               setLoggedIn(true)
@@ -718,13 +752,13 @@ function App() {
             aria-label={translate('Local code')}
             autoComplete="off"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(event) => setCode(event.target.value)}
           />
           <button className="primary">
             {translate('Continue')}
             <ChevronRight />
           </button>
-          <button type="button" onClick={switchLang}>
+          <button type="button" onClick={toggleLanguage}>
             <Languages />
             {english ? 'Türkçe' : 'English'}
           </button>
@@ -734,55 +768,53 @@ function App() {
     )
   if (!desktop) return <div className="center">{alert || translate('Connecting…')}</div>
   const device =
-    desktop.peers.find((deviceInfo) => deviceInfo.pin === (pin || desktop.last)) || desktop.peers[0]
+    desktop.peers.find((deviceInfo) => deviceInfo.pin === (selectedPin || desktop.last)) ||
+    desktop.peers[0]
   const targetPin = device?.pin
-  const online = (deviceInfo: PairedDevice) => Date.now() - deviceInfo.seen < 10500
-  const previewJob = desktop.jobs.find((item) => item.id === job && item.available)
-  const sourceDevice = desktop.peers.find((p) => p.pin === previewJob?.pin)
+  const isOnline = (deviceInfo: PairedDevice) => Date.now() - deviceInfo.seen < 10500
+  const previewJob = desktop.jobs.find((item) => item.id === previewTransferId && item.available)
+  const sourceDevice = desktop.peers.find((peer) => peer.pin === previewJob?.pin)
   const canOpenLink =
-    !!sourceDevice && online(sourceDevice) && sourceDevice.permissions.includes('link')
-  const local = desktop.host === '127.0.0.1'
-  const sections = [
-    translate('Devices'),
-    translate('Transfers'),
-    translate('Sync'),
-    translate('Settings'),
-  ]
-  const icons = [MonitorSmartphone, ArrowLeftRight, FolderSync, Settings2]
+    !!sourceDevice && isOnline(sourceDevice) && sourceDevice.permissions.includes('link')
+  const loopbackOnly = desktop.host === '127.0.0.1'
+  const activeSection = sections[tab]
   const hasPermission = (kind: string) => device?.permissions.includes(kind)
-  const send = async (list: File[], kind = 'file') =>
+  const sendFiles = async (filesToSend: File[], kind = 'file') =>
     runAction(async () => {
       if (!targetPin || !hasPermission(kind)) throw Error('DENIED')
       setBusy(true)
       try {
-        for (const f of list)
+        for (const file of filesToSend)
           if (native) {
-            if (f.type.startsWith('image/') || /\.png$/i.test(f.name)) throw Error('INVALID')
-            await callDesktop('text', { pin: targetPin, kind, text: await f.text() })
+            if (file.type.startsWith('image/') || /\.png$/i.test(file.name)) throw Error('INVALID')
+            await callDesktop('text', { pin: targetPin, kind, text: await file.text() })
           } else
-            await post('/upload', f, {
+            await postToDesktop('/upload', file, {
               'X-Peer': targetPin,
               'X-Kind': kind,
-              'X-Name': encodeURIComponent(f.name),
+              'X-Name': encodeURIComponent(file.name),
             })
-        dialog('')
+        switchDialog('')
       } finally {
         setBusy(false)
       }
     })
-  const pick = () => (native ? dispatchAction('pick', { pin: targetPin }) : files.current?.click())
+  const pickFiles = () =>
+    native ? dispatchAction('pick', { pin: targetPin }) : fileInput.current?.click()
   const controlTransfer = (transfer: Transfer, operation: string) =>
     dispatchAction('transfer', { id: transfer.id, operation })
-  const filteredJobs = desktop.jobs.filter((job) => {
-    const name = desktop.peers.find((peer) => peer.pin === job.pin)?.name ?? ''
+  const filteredJobs = desktop.jobs.filter((transfer) => {
+    const peerName = desktop.peers.find((peer) => peer.pin === transfer.pin)?.name ?? ''
     return (
-      (filter === 'all' || filter === job.dir || (filter === 'active' && !isTerminal(job))) &&
-      (job.name + ' ' + name)
+      (filter === 'all' ||
+        filter === transfer.dir ||
+        (filter === 'active' && !isTerminal(transfer))) &&
+      (transfer.name + ' ' + peerName)
         .toLocaleLowerCase(english ? 'en' : 'tr')
         .includes(query.trim().toLocaleLowerCase(english ? 'en' : 'tr'))
     )
   })
-  const rows = (jobs: Transfer[]) =>
+  const renderTransfers = (jobs: Transfer[]) =>
     jobs.length ? (
       jobs.map((transfer) => (
         <div key={transfer.id} className="row transfer-row">
@@ -810,12 +842,14 @@ function App() {
             <button
               className="file-detail"
               title={transfer.name}
-              aria-expanded={detail === transfer.id}
-              onClick={() => setDetail(detail === transfer.id ? '' : transfer.id)}
+              aria-expanded={expandedTransferId === transfer.id}
+              onClick={() =>
+                setExpandedTransferId(expandedTransferId === transfer.id ? '' : transfer.id)
+              }
             >
               {transfer.name}
             </button>
-            {detail === transfer.id && (
+            {expandedTransferId === transfer.id && (
               <small className="expanded">
                 {statusLabel(transfer.kind)} · {formatBytes(transfer.offset)} /{' '}
                 {formatBytes(transfer.size)} ·{' '}
@@ -919,10 +953,10 @@ function App() {
                       id: transfer.id,
                       pin: transfer.pin,
                     })
-                    if (currentTarget.current !== targetPin) return
-                    preview(response.url)
-                    selectJob(transfer.id)
-                    dialog('preview')
+                    if (targetPinRef.current !== targetPin) return
+                    setPreviewUrl(response.url)
+                    setPreviewTransferId(transfer.id)
+                    switchDialog('preview')
                   })
                 }
               >
@@ -950,29 +984,31 @@ function App() {
             transfer.status === 'done' &&
             transfer.dir === 'in' &&
             transfer.kind === 'file' && (
-              <button onClick={() => issue('download', transfer.id)}>Web</button>
+              <button onClick={() => issueWebTicket('download', transfer.id)}>Web</button>
             )}
         </div>
       ))
     ) : (
       <div className="empty">
         <Inbox />
-        {tab === 1 && (filter !== 'all' || query)
+        {tab === 'transfers' && (filter !== 'all' || query)
           ? translate('No matching transfers.')
           : translate('No transfers yet.')}
       </div>
     )
-  const issue = (scope: string, id?: string) =>
+  const issueWebTicket = (scope: string, id?: string) =>
     runAction(async () => {
-      const r = await callDesktop('web', { scope, id })
-      setTicket(r.origin + ' · ' + r.ticket)
-      setTab(3)
+      const webAccess = await callDesktop('web', { scope, id })
+      setTicket(webAccess.origin + ' · ' + webAccess.ticket)
+      setTab('settings')
     })
   const hostInfo = (
     <div className="host">
       <Wifi />
       <div>
-        <b>{local ? translate('This computer only') : translate('Available on local network')}</b>
+        <b>
+          {loopbackOnly ? translate('This computer only') : translate('Available on local network')}
+        </b>
         <small>
           {desktop.host}:{desktop.port}
         </small>
@@ -980,7 +1016,7 @@ function App() {
     </div>
   )
   const addDeviceButton = (
-    <button className="primary" onClick={() => dialog('pair')}>
+    <button className="primary" onClick={() => switchDialog('pair')}>
       <Plus />
       {device ? translate('Add device') : translate('Connect your first device')}
     </button>
@@ -990,16 +1026,16 @@ function App() {
       <aside>
         <Logo />
         <nav aria-label={translate('Main menu')}>
-          {sections.map((n, i) => {
-            const Icon = icons[i]
+          {navigation.map((section) => {
+            const { icon: Icon, title } = sections[section]
             return (
               <button
-                key={i}
-                aria-current={tab === i ? 'page' : undefined}
-                onClick={() => setTab(i)}
+                key={section}
+                aria-current={tab === section ? 'page' : undefined}
+                onClick={() => setTab(section)}
               >
                 <Icon />
-                {n}
+                {translate(title)}
               </button>
             )
           })}
@@ -1019,44 +1055,37 @@ function App() {
       <main>
         <header>
           <div>
-            <h1>{sections[tab]}</h1>
-            <small className="subtitle">
-              {
-                [
-                  translate('Manage your devices and sharing permissions.'),
-                  translate('Track incoming and outgoing files.'),
-                  translate('Compare folders and review changes.'),
-                  translate('Network and app preferences.'),
-                ][tab]
-              }
-            </small>
+            <h1>{translate(activeSection.title)}</h1>
+            <small className="subtitle">{translate(activeSection.subtitle)}</small>
           </div>
-          {tab === 0 && device && addDeviceButton}
-          {tab === 1 && (
+          {tab === 'devices' && device && addDeviceButton}
+          {tab === 'transfers' && (
             <button onClick={() => dispatchAction('openFolder')}>
               <FolderOpen />
               {translate('Inbox')}
             </button>
           )}
         </header>
-        {!mode && alert}
-        {desktop.pending.map((p) => (
-          <section key={p.id}>
+        {!dialogMode && alert}
+        {desktop.pending.map((pairRequest) => (
+          <section key={pairRequest.id}>
             <h2>
-              {translate('Pairing request')} · {p.name}
+              {translate('Pairing request')} · {pairRequest.name}
             </h2>
-            <code>{p.pin}</code>
+            <code>{pairRequest.pin}</code>
             <p>{translate('Compare fingerprints. Accepting allows file requests.')}</p>
             <button
               className="primary"
               onClick={() => {
-                dialog('')
-                dispatchAction('approve', { id: p.id, accept: true })
+                switchDialog('')
+                dispatchAction('approve', { id: pairRequest.id, accept: true })
               }}
             >
               {translate('Approve')}
             </button>
-            <button onClick={() => dispatchAction('approve', { id: p.id, accept: false })}>
+            <button
+              onClick={() => dispatchAction('approve', { id: pairRequest.id, accept: false })}
+            >
               {translate('Decline')}
             </button>
           </section>
@@ -1076,20 +1105,20 @@ function App() {
             </button>
           </section>
         )}
-        {tab === 0 &&
+        {tab === 'devices' &&
           (!device ? (
             <div className="intro">
               <PairArtwork />
               <h2>{translate('Connect your devices')}</h2>
               <p>{translate('Share photos, files and links with devices on your network.')}</p>
-              {local && (
+              {loopbackOnly && (
                 <small>
                   {translate('Select a private network interface before connecting your phone.')}
                 </small>
               )}
               {addDeviceButton}
-              {local && (
-                <button onClick={() => setTab(3)}>
+              {loopbackOnly && (
+                <button onClick={() => setTab('settings')}>
                   {translate('Set up local network')}
                   <ChevronRight />
                 </button>
@@ -1106,17 +1135,17 @@ function App() {
                     <select
                       aria-label={translate('Target')}
                       value={targetPin}
-                      onChange={(e) => setSelectedPin(e.target.value)}
+                      onChange={(event) => setSelectedPin(event.target.value)}
                     >
-                      {desktop.peers.map((p) => (
-                        <option key={p.pin} value={p.pin}>
-                          {p.name}
+                      {desktop.peers.map((peer) => (
+                        <option key={peer.pin} value={peer.pin}>
+                          {peer.name}
                         </option>
                       ))}
                     </select>
                     <small>
-                      <span className={online(device) ? 'online' : 'offline'}>
-                        {online(device) ? translate('Connected') : translate('Offline')}
+                      <span className={isOnline(device) ? 'online' : 'offline'}>
+                        {isOnline(device) ? translate('Connected') : translate('Offline')}
                       </span>{' '}
                       · {device.permissions.map(statusLabel).join(', ') || '—'}
                     </small>
@@ -1124,7 +1153,7 @@ function App() {
                   {device.remoteGrants.some((permission) =>
                     ['media', 'presentation'].includes(permission),
                   ) && (
-                    <button onClick={() => dialog('playback')}>
+                    <button onClick={() => switchDialog('playback')}>
                       <PlayCircle />
                       {statusLabel('playback')}
                     </button>
@@ -1132,7 +1161,7 @@ function App() {
                   <button
                     onClick={() => {
                       setConfirmation('')
-                      dialog('permissions')
+                      switchDialog('permissions')
                     }}
                   >
                     <ShieldCheck />
@@ -1155,40 +1184,40 @@ function App() {
                             await callDesktop('dropped', { pin: targetPin, batch: dropBatch.batch })
                           } finally {
                             setBusy(false)
-                            setBatch(undefined)
+                            setDropBatch(undefined)
                           }
                         })
                       }
                     >
                       {translate('Send')}
                     </button>
-                    <button onClick={() => setBatch(undefined)}>{translate('Cancel')}</button>
+                    <button onClick={() => setDropBatch(undefined)}>{translate('Cancel')}</button>
                   </section>
                 )}
                 <input
                   type="file"
                   multiple
-                  ref={files}
+                  ref={fileInput}
                   hidden
-                  onChange={(e) => {
-                    send(Array.from(e.target.files || []))
-                    e.target.value = ''
+                  onChange={(event) => {
+                    sendFiles(Array.from(event.target.files || []))
+                    event.target.value = ''
                   }}
                 />
                 <button
-                  className={'drop ' + (drag ? 'drag' : '')}
-                  onClick={pick}
+                  className={'drop ' + (isDragging ? 'drag' : '')}
+                  onClick={pickFiles}
                   disabled={busy || !hasPermission('file')}
-                  onDragOver={(e) => {
-                    e.preventDefault()
-                    setDrag(true)
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    setIsDragging(true)
                   }}
-                  onDragLeave={() => setDrag(false)}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    setDrag(false)
-                    if (native) pick()
-                    else send(Array.from(e.dataTransfer.files))
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    setIsDragging(false)
+                    if (native) pickFiles()
+                    else sendFiles(Array.from(event.dataTransfer.files))
                   }}
                 >
                   <FolderArtwork />
@@ -1208,7 +1237,9 @@ function App() {
                     title={
                       !hasPermission('clipboard') ? translate('Enable clipboard access') : undefined
                     }
-                    onClick={() => dialog(hasPermission('clipboard') ? 'clipboard' : 'permissions')}
+                    onClick={() =>
+                      switchDialog(hasPermission('clipboard') ? 'clipboard' : 'permissions')
+                    }
                   >
                     <Clipboard />
                     {translate('Send to clipboard')}
@@ -1217,7 +1248,7 @@ function App() {
                   <button
                     aria-label={translate('Send link')}
                     title={!hasPermission('link') ? translate('Enable link access') : undefined}
-                    onClick={() => dialog(hasPermission('link') ? 'link' : 'permissions')}
+                    onClick={() => switchDialog(hasPermission('link') ? 'link' : 'permissions')}
                   >
                     <Link2 />
                     {translate('Send link')}
@@ -1231,18 +1262,18 @@ function App() {
               </div>
             </>
           ))}
-        {tab < 2 && (device || tab === 1) && (
+        {((tab === 'devices' && device) || tab === 'transfers') && (
           <>
             <div className="bar">
-              <h2>{tab === 0 ? translate('Recent transfers') : translate('Activity')}</h2>
-              {tab === 0 && (
-                <button onClick={() => setTab(1)}>
+              <h2>{tab === 'devices' ? translate('Recent transfers') : translate('Activity')}</h2>
+              {tab === 'devices' && (
+                <button onClick={() => setTab('transfers')}>
                   {translate('View all')}
                   <ChevronRight />
                 </button>
               )}
             </div>
-            {tab === 1 && (
+            {tab === 'transfers' && (
               <div className="filters">
                 <label>
                   <Search />
@@ -1267,22 +1298,25 @@ function App() {
               </div>
             )}
             <div className="history">
-              {rows(
-                tab === 0
-                  ? desktop.jobs.filter((transfer, i) => i < 5 || transfer.status === 'pending')
+              {renderTransfers(
+                tab === 'devices'
+                  ? desktop.jobs.filter(
+                      (transfer, transferIndex) =>
+                        transferIndex < 5 || transfer.status === 'pending',
+                    )
                   : filteredJobs,
               )}
             </div>
           </>
         )}
-        {tab === 2 && (
+        {tab === 'sync' && (
           <>
             {device?.permissions.includes('folder') ? (
               <div className="panel sync-panel">
                 <FolderSyncPanel
                   key={(targetPin || '') + (device?.share?.rev || '')}
                   device={device}
-                  run={runAction}
+                  runAction={runAction}
                 />
               </div>
             ) : (
@@ -1300,18 +1334,23 @@ function App() {
                 </div>
                 <button
                   onClick={() => {
-                    setTab(0)
-                    dialog(device ? 'permissions' : 'pair')
+                    setTab('devices')
+                    switchDialog(device ? 'permissions' : 'pair')
                   }}
                 >
                   {device ? translate('Permissions') : translate('Connect device')}
                 </button>
               </section>
             )}
-            <RecoveryPanel t={translate} call={callDesktop} run={runAction} native={native} />
+            <RecoveryPanel
+              translate={translate}
+              callDesktop={callDesktop}
+              runAction={runAction}
+              native={native}
+            />
           </>
         )}
-        {tab === 3 && (
+        {tab === 'settings' && (
           <div className="panel settings">
             <h2>{translate('This computer')}</h2>
             {hostInfo}
@@ -1323,7 +1362,7 @@ function App() {
                 <select
                   aria-label={translate('Network interface')}
                   value={desktop.nextHost}
-                  onChange={(e) => dispatchAction('bind', { host: e.target.value })}
+                  onChange={(event) => dispatchAction('bind', { host: event.target.value })}
                 >
                   {desktop.addresses.map((host) => (
                     <option key={host} value={host}>
@@ -1341,9 +1380,9 @@ function App() {
               <>
                 <p>{translate('Quit Bridge and relaunch on your chosen network address.')}</p>
                 {desktop.addresses
-                  .filter((a) => a !== '127.0.0.1')
-                  .map((a) => (
-                    <code key={a}>npm start -- {a}</code>
+                  .filter((hostAddress) => hostAddress !== '127.0.0.1')
+                  .map((hostAddress) => (
+                    <code key={hostAddress}>npm start -- {hostAddress}</code>
                   ))}
               </>
             )}
@@ -1351,7 +1390,7 @@ function App() {
             <code>{desktop.inbox}</code>
             <h3>{translate('Certificate fingerprint')}</h3>
             <code>{desktop.pin}</code>
-            <button onClick={switchLang}>
+            <button onClick={toggleLanguage}>
               <Languages />
               {english ? 'Türkçe' : 'English'}
             </button>
@@ -1361,7 +1400,7 @@ function App() {
                   <input
                     type="checkbox"
                     checked={!!desktop.tray}
-                    onChange={(e) => dispatchAction('tray', { value: e.target.checked })}
+                    onChange={(event) => dispatchAction('tray', { value: event.target.checked })}
                   />
                   {translate('Minimize to tray')}
                 </label>
@@ -1369,7 +1408,7 @@ function App() {
                   <input
                     type="checkbox"
                     checked={!!desktop.startup}
-                    onChange={(e) => dispatchAction('startup', { value: e.target.checked })}
+                    onChange={(event) => dispatchAction('startup', { value: event.target.checked })}
                   />
                   {translate('Launch on login')}
                 </label>
@@ -1378,8 +1417,8 @@ function App() {
             <h3>Web · {translate('Shortcuts')}</h3>
             {desktop.web ? (
               <>
-                <button onClick={() => issue('upload')}>Web</button>
-                <button onClick={() => issue('shortcut')}>{translate('Shortcut')}</button>
+                <button onClick={() => issueWebTicket('upload')}>Web</button>
+                <button onClick={() => issueWebTicket('shortcut')}>{translate('Shortcut')}</button>
                 <button
                   onClick={() => {
                     setTicket('')
@@ -1409,23 +1448,23 @@ function App() {
           </div>
         )}
       </main>
-      <dialog ref={modal} onCancel={() => dialog('')}>
+      <dialog ref={modal} onCancel={() => switchDialog('')}>
         <div className="bar">
           <h2>
-            {mode === 'pair'
+            {dialogMode === 'pair'
               ? translate('Connect device')
-              : mode === 'permissions'
+              : dialogMode === 'permissions'
                 ? device?.name
-                : statusLabel(mode === 'preview' ? 'link' : mode)}
+                : statusLabel(dialogMode === 'preview' ? 'link' : dialogMode)}
           </h2>
-          <button onClick={() => dialog('')} aria-label={translate('Close')}>
+          <button onClick={() => switchDialog('')} aria-label={translate('Close')}>
             <X />
           </button>
         </div>
         {alert}
-        {mode === 'pair' && (
+        {dialogMode === 'pair' && (
           <>
-            {local && (
+            {loopbackOnly && (
               <p>{translate('Local test only. Choose a LAN address in Settings for phones.')}</p>
             )}
             {invite && invite.expires > Date.now() ? (
@@ -1440,7 +1479,7 @@ function App() {
                   aria-label={translate('Invitation')}
                   readOnly
                   value={JSON.stringify(invite)}
-                  onFocus={(e) => e.target.select()}
+                  onFocus={(event) => event.target.select()}
                 />
               </>
             ) : (
@@ -1470,23 +1509,23 @@ function App() {
             <h3>{translate('Connect manually')}</h3>
             <textarea
               placeholder={translate('Paste the invitation from the other device')}
-              value={field}
-              onChange={(e) => setField(e.target.value)}
+              value={dialogInput}
+              onChange={(event) => setDialogInput(event.target.value)}
             />
             <button
-              disabled={!field || busy}
+              disabled={!dialogInput || busy}
               onClick={() =>
                 runAction(async () => {
                   setBusy(true)
                   try {
-                    let inv
+                    let pairingInvite
                     try {
-                      inv = JSON.parse(field)
+                      pairingInvite = JSON.parse(dialogInput)
                     } catch {
                       throw Error('INVALID')
                     }
-                    setSelectedPin((await callDesktop('pair', { invite: inv })).pin)
-                    dialog('')
+                    setSelectedPin((await callDesktop('pair', { invite: pairingInvite })).pin)
+                    switchDialog('')
                   } finally {
                     setBusy(false)
                   }
@@ -1497,8 +1536,8 @@ function App() {
             </button>
           </>
         )}
-        {mode === 'playback' && device && <RemotePanel device={device} key={device.pin} />}
-        {mode === 'permissions' && device && (
+        {dialogMode === 'playback' && device && <RemotePanel device={device} key={device.pin} />}
+        {dialogMode === 'permissions' && device && (
           <>
             <code>{targetPin}</code>
             {device.port && (
@@ -1512,7 +1551,7 @@ function App() {
                 <input
                   placeholder="192.168.1.25:47361"
                   value={address}
-                  onChange={(e) => setAddress(e.target.value)}
+                  onChange={(event) => setAddress(event.target.value)}
                 />
                 <button
                   onClick={() =>
@@ -1522,7 +1561,7 @@ function App() {
                         pin: targetPin,
                         address: address ? { host, port: Number(port) } : undefined,
                       })
-                      dialog('')
+                      switchDialog('')
                     })
                   }
                 >
@@ -1536,8 +1575,11 @@ function App() {
                   <input
                     type="checkbox"
                     checked={device.auto}
-                    onChange={(e) =>
-                      dispatchAction('autoAccept', { pin: targetPin, enabled: e.target.checked })
+                    onChange={(event) =>
+                      dispatchAction('autoAccept', {
+                        pin: targetPin,
+                        enabled: event.target.checked,
+                      })
                     }
                   />
                   {translate('Automatically accept files from this device')}
@@ -1545,25 +1587,27 @@ function App() {
                 <small>{desktop.inbox}</small>
               </>
             )}
-            {protocol.permissions.map((k) => (
-              <label key={k}>
+            {protocol.permissions.map((permission) => (
+              <label key={permission}>
                 <input
                   type="checkbox"
-                  checked={hasPermission(k)}
-                  onChange={(e) =>
+                  checked={hasPermission(permission)}
+                  onChange={(event) =>
                     dispatchAction('permissions', {
                       pin: targetPin,
-                      list: e.target.checked
-                        ? [...device.permissions, k]
-                        : device.permissions.filter((x) => x !== k),
+                      list: event.target.checked
+                        ? [...device.permissions, permission]
+                        : device.permissions.filter(
+                            (grantedPermission) => grantedPermission !== permission,
+                          ),
                     })
                   }
                 />
-                {statusLabel(k)}
+                {statusLabel(permission)}
               </label>
             ))}
             {device.port &&
-              (online(device) && device.remoteGrants.includes('monitor') ? (
+              (isOnline(device) && device.remoteGrants.includes('monitor') ? (
                 <SystemMonitor key={targetPin} pin={targetPin} />
               ) : (
                 <small>{translate('Offline or monitoring permission required')}</small>
@@ -1571,34 +1615,36 @@ function App() {
             <button
               className="danger"
               onClick={() =>
-                confirm === targetPin
+                confirmation === targetPin
                   ? runAction(async () => {
                       await callDesktop('forget', { pin: targetPin })
-                      dialog('')
+                      switchDialog('')
                     })
                   : setConfirmation(targetPin)
               }
             >
-              {confirm === targetPin ? translate('Revoke access now') : translate('Forget device')}
+              {confirmation === targetPin
+                ? translate('Revoke access now')
+                : translate('Forget device')}
             </button>
           </>
         )}
-        {['clipboard', 'link'].includes(mode) && (
+        {['clipboard', 'link'].includes(dialogMode) && (
           <>
             <p>
               {translate('Destination')} · <strong>{device?.name}</strong>
             </p>
-            {mode === 'clipboard' && (
+            {dialogMode === 'clipboard' && (
               <>
                 <input
                   hidden
                   type="file"
                   accept="image/png"
-                  ref={imageFile}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    e.target.value = ''
-                    if (f) void send([f], 'clipboard')
+                  ref={imageInput}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (file) void sendFiles([file], 'clipboard')
                   }}
                 />
                 <button
@@ -1607,9 +1653,9 @@ function App() {
                     native
                       ? runAction(async () => {
                           await callDesktop('pick', { pin: targetPin, kind: 'clipboard' })
-                          dialog('')
+                          switchDialog('')
                         })
-                      : imageFile.current?.click()
+                      : imageInput.current?.click()
                   }
                 >
                   <FileImage />
@@ -1620,25 +1666,25 @@ function App() {
             )}
             <textarea
               autoFocus
-              aria-label={statusLabel(mode)}
-              value={field}
-              onChange={(e) => setField(e.target.value)}
+              aria-label={statusLabel(dialogMode)}
+              value={dialogInput}
+              onChange={(event) => setDialogInput(event.target.value)}
             />
             <button
               className="primary"
-              disabled={!field || busy}
-              onClick={() => send([new File([field], mode + '.txt')], mode)}
+              disabled={!dialogInput || busy}
+              onClick={() => sendFiles([new File([dialogInput], dialogMode + '.txt')], dialogMode)}
             >
               <FileUp />
               {translate('Send')}
             </button>
           </>
         )}
-        {mode === 'preview' && link && (
+        {dialogMode === 'preview' && previewUrl && (
           <>
-            <h3>{new URL(link).hostname}</h3>
-            <code>{link}</code>
-            {link.startsWith('http:') && <p>HTTP · {translate('Unencrypted')}</p>}
+            <h3>{new URL(previewUrl).hostname}</h3>
+            <code>{previewUrl}</code>
+            {previewUrl.startsWith('http:') && <p>HTTP · {translate('Unencrypted')}</p>}
             {!canOpenLink && (
               <p role="status">
                 {translate('Source device offline. You can still copy the link.')}
@@ -1647,16 +1693,16 @@ function App() {
             <button
               disabled={!canOpenLink}
               onClick={() => {
-                dispatchAction('openLink', { id: job, pin: previewJob?.pin })
-                dialog('')
+                dispatchAction('openLink', { id: previewTransferId, pin: previewJob?.pin })
+                switchDialog('')
               }}
             >
               {translate('Open')}
             </button>
             <button
               onClick={() => {
-                dispatchAction('copy', { id: job, pin: previewJob?.pin })
-                dialog('')
+                dispatchAction('copy', { id: previewTransferId, pin: previewJob?.pin })
+                switchDialog('')
               }}
             >
               {translate('Copy')}
@@ -1664,8 +1710,8 @@ function App() {
             <button
               className="danger"
               onClick={() => {
-                dispatchAction('discard', { id: job, pin: previewJob?.pin })
-                dialog('')
+                dispatchAction('discard', { id: previewTransferId, pin: previewJob?.pin })
+                switchDialog('')
               }}
             >
               {translate('Decline')}

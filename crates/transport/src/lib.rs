@@ -7,7 +7,7 @@ pub struct DesktopService {
     client: Client,
     child: Mutex<Child>,
     origin: String,
-    key: String,
+    session_key: String,
 }
 fn decode_service_response(response: Result<Response, reqwest::Error>) -> Result<Value, String> {
     let payload: Value = response
@@ -20,14 +20,14 @@ fn decode_service_response(response: Result<Response, reqwest::Error>) -> Result
     Ok(payload)
 }
 impl DesktopService {
-    pub fn launch(entry: &std::path::Path) -> Result<Self, String> {
-        let node = entry
+    pub fn launch(server_script: &std::path::Path) -> Result<Self, String> {
+        let node_executable = server_script
             .ancestors()
             .nth(3)
             .ok_or("INVALID")?
             .join(if cfg!(windows) { "node.exe" } else { "node" });
-        let mut process = if node.is_file() {
-            Command::new(node)
+        let mut process = if node_executable.is_file() {
+            Command::new(node_executable)
         } else {
             Command::new("node")
         };
@@ -40,8 +40,8 @@ impl DesktopService {
         let host = std::env::var("BRIDGE_BIND").unwrap_or_else(|_| "saved".to_string());
         // Node resolves Windows verbatim paths incorrectly when passed as the script argument.
         let mut child = process
-            .current_dir(entry.parent().ok_or("INVALID")?)
-            .arg(entry.file_name().ok_or("INVALID")?)
+            .current_dir(server_script.parent().ok_or("INVALID")?)
+            .arg(server_script.file_name().ok_or("INVALID")?)
             .arg(host)
             .arg(std::env::var("BRIDGE_PORT").unwrap_or_else(|_| "47361".to_string()))
             .env("BRIDGE_TAURI", "1")
@@ -50,12 +50,16 @@ impl DesktopService {
             .spawn()
             .map_err(|_| "Node 24")?;
         let bootstrap = (|| -> Result<(Client, String, String), String> {
-            let mut lines = BufReader::new(child.stdout.take().ok_or("OFFLINE")?).lines();
-            let parse =
-                |l: Option<std::io::Result<String>>| l.and_then(Result::ok).ok_or("OFFLINE");
-            let _ = parse(lines.next())?;
-            let data: Value = serde_json::from_str(&parse(lines.next())?).map_err(|_| "INVALID")?;
-            let origin = data["origin"].as_str().ok_or("INVALID")?.to_owned();
+            let mut output_lines = BufReader::new(child.stdout.take().ok_or("OFFLINE")?).lines();
+            let read_line =
+                |line: Option<std::io::Result<String>>| line.and_then(Result::ok).ok_or("OFFLINE");
+            let _startup_banner = read_line(output_lines.next())?;
+            let connection_info: Value =
+                serde_json::from_str(&read_line(output_lines.next())?).map_err(|_| "INVALID")?;
+            let origin = connection_info["origin"]
+                .as_str()
+                .ok_or("INVALID")?
+                .to_owned();
             origin
                 .strip_prefix("http://127.0.0.1:")
                 .ok_or("DENIED")?
@@ -71,7 +75,7 @@ impl DesktopService {
                 client
                     .post(format!("{origin}/login"))
                     .header("Origin", &origin)
-                    .json(&json!({"code":data["code"]}))
+                    .json(&json!({"code":connection_info["code"]}))
                     .send(),
             )?;
             Ok((
@@ -81,16 +85,16 @@ impl DesktopService {
             ))
         })();
         match bootstrap {
-            Ok((client, origin, key)) => Ok(Self {
+            Ok((client, origin, session_key)) => Ok(Self {
                 client,
                 origin,
-                key,
+                session_key,
                 child: Mutex::new(child),
             }),
-            Err(e) => {
+            Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                Err(e)
+                Err(error)
             }
         }
     }
@@ -98,7 +102,7 @@ impl DesktopService {
         self.client
             .post(format!("{}/{}", self.origin, path))
             .header("Origin", &self.origin)
-            .bearer_auth(&self.key)
+            .bearer_auth(&self.session_key)
     }
     pub fn send(&self, command: Value) -> Result<Value, String> {
         decode_service_response(self.post("api").json(&command).send())
@@ -110,12 +114,12 @@ impl DesktopService {
         kind: &str,
         body: reqwest::blocking::Body,
     ) -> Result<Value, String> {
-        let encoded =
+        let encoded_name =
             percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC)
                 .to_string();
         decode_service_response(
             self.post("upload")
-                .header("X-Name", encoded)
+                .header("X-Name", encoded_name)
                 .header("X-Peer", pin)
                 .header("X-Kind", kind)
                 .body(body)

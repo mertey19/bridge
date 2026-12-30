@@ -10,10 +10,10 @@ import { workspace, pdf } from './support.mjs'
 import { manageShare } from '../crates/core/sync.mjs'
 import { BridgePeer } from '../crates/transport/peer.mjs'
 
-async function waitForResult(fn, ms = 18000) {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    const result = await fn()
+async function waitForResult(checkResult, timeoutMs = 18000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const result = await checkResult()
     if (result) return result
     await sleep(160)
   }
@@ -22,10 +22,10 @@ async function waitForResult(fn, ms = 18000) {
 test(
   'Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit',
   { timeout: 100000 },
-  async (t) => {
+  async (context) => {
     fs.mkdirSync('docs/evidence', { recursive: true })
     let cleanup
-    const root = workspace({ after: (f) => (cleanup = f) })
+    const root = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
     const profile = path.join(root, 'profile')
     const webview = path.join(root, 'webview')
     const peer = await new BridgePeer(path.join(root, 'peer'), 'Test laptop').open()
@@ -60,13 +60,13 @@ test(
       const page = await waitForResult(() =>
         browser
           .contexts()
-          .flatMap((c) => c.pages())
-          .find((p) => p.url().includes('tauri.localhost')),
+          .flatMap((browserContext) => browserContext.pages())
+          .find((candidatePage) => candidatePage.url().includes('tauri.localhost')),
       )
       page.setDefaultTimeout(16000)
       const button = (name) => page.getByRole('button', { name, exact: true })
       const click = (name) => button(name).click()
-      page.on('pageerror', (e) => t.diagnostic(e.message.slice(0, 120)))
+      page.on('pageerror', (error) => context.diagnostic(error.message.slice(0, 120)))
       await click('Connect your first device')
       await click('Create QR code')
       const invite = JSON.parse(await page.getByLabel('Invitation').inputValue())
@@ -75,10 +75,10 @@ test(
       const pin = await remote
       const file = path.join(root, 'Lab report.pdf')
       fs.writeFileSync(file, pdf('native bridge'))
-      const id = await peer.queue(pin, file)
-      assert.equal((await peer.send(id)).status, 'pending')
+      const transferId = await peer.queue(pin, file)
+      assert.equal((await peer.send(transferId)).status, 'pending')
       await click('Accept')
-      await waitForResult(async () => (await peer.send(id)).status === 'done')
+      await waitForResult(async () => (await peer.send(transferId)).status === 'done')
       await page.getByText(/Delivered/).waitFor()
       assert.deepEqual(
         fs.readFileSync(path.join(profile, 'Inbox', path.basename(file))),
@@ -96,7 +96,9 @@ test(
       await page.locator('dialog textarea').fill(text)
       await click('Send')
       const incoming = await waitForResult(() =>
-        peer.state().jobs.find((j) => j.kind === 'clipboard' && j.status === 'pending'),
+        peer
+          .state()
+          .jobs.find((transfer) => transfer.kind === 'clipboard' && transfer.status === 'pending'),
       )
       peer.control(incoming.id, 'accept')
       await waitForResult(() => peer.job(incoming.id).status === 'done')
@@ -111,18 +113,18 @@ test(
       await page.getByRole('checkbox', { name: 'Folders', exact: true }).click()
       await page.getByRole('checkbox', { name: 'Folders', exact: true, checked: true }).waitFor()
       await click('Close')
-      const from = path.join(root, 'Source')
-      const to = path.join(root, 'Destination')
-      fs.mkdirSync(from)
-      fs.mkdirSync(to)
-      fs.writeFileSync(path.join(from, 'Readings.txt'), text)
-      await manageShare(peer, { pin, op: 'select', folder: from, mode: 'source' })
+      const sourceDir = path.join(root, 'Source')
+      const destinationDir = path.join(root, 'Destination')
+      fs.mkdirSync(sourceDir)
+      fs.mkdirSync(destinationDir)
+      fs.writeFileSync(path.join(sourceDir, 'Readings.txt'), text)
+      await manageShare(peer, { pin, op: 'select', folder: sourceDir, mode: 'source' })
       await click('Sync')
-      await page.getByLabel('Folder path').fill(to)
+      await page.getByLabel('Folder path').fill(destinationDir)
       await click('Save')
       await click('Preview')
       await page.getByText('+ Readings.txt', { exact: true }).waitFor()
-      assert.deepEqual(fs.readdirSync(to), [])
+      assert.deepEqual(fs.readdirSync(destinationDir), [])
       await page.screenshot({
         path: 'docs/evidence/tauri-sync.png',
         mask: [page.getByLabel('Folder path')],
@@ -130,15 +132,18 @@ test(
       })
       await click('Apply')
       await page.getByText('✓ Readings.txt', { exact: true }).waitFor()
-      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), text)
+      assert.equal(fs.readFileSync(path.join(destinationDir, 'Readings.txt'), 'utf8'), text)
       await click('Preview')
       await page.getByText('No changes', { exact: true }).waitFor()
-      fs.writeFileSync(path.join(from, 'Readings.txt'), 'Second version')
+      fs.writeFileSync(path.join(sourceDir, 'Readings.txt'), 'Second version')
       await click('Preview')
       await page.getByText('↻ Readings.txt', { exact: true }).waitFor()
       await click('Apply')
       await page.getByText('✓ Readings.txt', { exact: true }).waitFor()
-      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), 'Second version')
+      assert.equal(
+        fs.readFileSync(path.join(destinationDir, 'Readings.txt'), 'utf8'),
+        'Second version',
+      )
       peer.permissions(pin, ['file', 'clipboard', 'folder', 'presentation', 'media'])
       await click('Devices')
       await click('Remote')
@@ -166,15 +171,18 @@ test(
       })
       await click('Restore')
       await page.getByText('↶ Readings (1).txt', { exact: true }).waitFor()
-      assert.equal(fs.readFileSync(path.join(to, 'Readings (1).txt'), 'utf8'), text)
-      assert.equal(fs.readFileSync(path.join(to, 'Readings.txt'), 'utf8'), 'Second version')
+      assert.equal(fs.readFileSync(path.join(destinationDir, 'Readings (1).txt'), 'utf8'), text)
+      assert.equal(
+        fs.readFileSync(path.join(destinationDir, 'Readings.txt'), 'utf8'),
+        'Second version',
+      )
       await assert.rejects(peer.call(pin, 'hello'), /DENIED/)
       await click('Settings')
       await click('Quit')
       await waitForResult(() => child.exitCode !== null)
       assert.equal(child.exitCode, 0)
       await assert.rejects(peer.call(pin, 'hello'), /OFFLINE/)
-      t.diagnostic(
+      context.diagnostic(
         'PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.',
       )
     } finally {

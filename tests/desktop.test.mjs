@@ -8,23 +8,23 @@ import { startDesktop } from '../apps/desktop/server.mjs'
 test(
   'React desktop · pairing, PDF batch, search, link rejection, stale monitor, revocation',
   { timeout: 100000 },
-  async (t) => {
+  async (context) => {
     let cleanup
-    const root = workspace({ after: (f) => (cleanup = f) })
+    const root = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
     const senderDesktop = await startDesktop({ dir: path.join(root, 'pc'), name: 'Workstation' })
     const receiverDesktop = await startDesktop({
       dir: path.join(root, 'tablet'),
       name: 'Shared tablet in the student study room',
     })
-    t.after(() => {
+    context.after(() => {
       senderDesktop.close()
       receiverDesktop.close()
       cleanup()
     })
-    const exe =
+    const browserPath =
       process.env.BRIDGE_BROWSER || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
     const browser = await chromium.launch({
-      executablePath: exe,
+      executablePath: browserPath,
       headless: true,
       args: [
         '--disable-background-networking',
@@ -37,15 +37,15 @@ test(
     try {
       fs.mkdirSync('docs/evidence', { recursive: true })
       const errors = []
-      async function page(app) {
-        const p = await browser.newPage({
+      async function openDesktopPage(app) {
+        const page = await browser.newPage({
           viewport: { width: 1150, height: 780 },
           deviceScaleFactor: app === senderDesktop ? 1.5 : 1,
           reducedMotion: 'reduce',
         })
-        p.setDefaultTimeout(9500)
-        p.on('pageerror', (e) => errors.push(e.message))
-        await p.route('**/*', (route) =>
+        page.setDefaultTimeout(9500)
+        page.on('pageerror', (error) => errors.push(error.message))
+        await page.route('**/*', (route) =>
           route
             .request()
             .url()
@@ -53,15 +53,15 @@ test(
             ? route.continue()
             : route.abort(),
         )
-        await p.goto(app.origin)
-        await p.getByLabel('Local code').fill(app.code)
-        await p.getByText('Continue').click()
-        await p.getByText('Connect your first device').waitFor()
-        assert.equal(await p.locator('html').getAttribute('lang'), 'en')
-        return p
+        await page.goto(app.origin)
+        await page.getByLabel('Local code').fill(app.code)
+        await page.getByText('Continue').click()
+        await page.getByText('Connect your first device').waitFor()
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en')
+        return page
       }
-      const senderPage = await page(senderDesktop),
-        receiverPage = await page(receiverDesktop)
+      const senderPage = await openDesktopPage(senderDesktop),
+        receiverPage = await openDesktopPage(receiverDesktop)
       await senderPage.screenshot({ path: 'docs/evidence/desktop.png' })
       await senderPage.getByText('Connect your first device').click()
       await senderPage.getByText('Create QR code').click()
@@ -158,11 +158,11 @@ test(
       assert.ok(await senderPage.getByRole('button', { name: 'Open', exact: true }).isDisabled())
       assert.ok(await senderPage.getByRole('button', { name: 'Copy', exact: true }).isEnabled())
       const transfer = senderDesktop.peer.state().jobs.find((job) => job.kind === 'link')
-      const response = await senderPage.evaluate(async (id) => {
+      const response = await senderPage.evaluate(async (transferId) => {
         const result = await fetch('/api', {
           method: 'POST',
           headers: { authorization: 'Bearer ' + sessionStorage.getItem('bridge') },
-          body: JSON.stringify({ action: 'openLink', id }),
+          body: JSON.stringify({ action: 'openLink', id: transferId }),
         })
         return result.json()
       }, transfer.id)
@@ -220,7 +220,7 @@ test(
         )
       }
       await senderPage.screenshot({ path: 'docs/evidence/scale.png', fullPage: true })
-      t.diagnostic(
+      context.diagnostic(
         'Turkish and English, keyboard, long names, reduced motion, 320/375/812/960 px, Chromium DPR 1.5.',
       )
       await senderPage.getByRole('button', { name: 'Permissions', exact: true }).click()

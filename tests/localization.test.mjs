@@ -19,24 +19,24 @@ function translations(language) {
   return entries
 }
 
-test('Apple app and share extension · Turkish and English resources match', (t) => {
+test('Apple app and share extension · Turkish and English resources match', (context) => {
   const turkish = translations('tr')
   const english = translations('en')
   for (const [key, value] of english) assert.equal(key, value, 'English fallback for ' + key)
   assert.deepEqual(new Set(english.keys()), new Set(turkish.keys()))
-  for (const dir of [
+  for (const directory of [
     'apps/apple/App',
     'apps/apple/Share',
     'apps/apple/BridgeKit/Sources/BridgeKit',
   ]) {
-    for (const file of readdirSync(dir).filter((name) => name.endsWith('.swift'))) {
-      const code = readFileSync(dir + '/' + file, 'utf8')
+    for (const file of readdirSync(directory).filter((name) => name.endsWith('.swift'))) {
+      const code = readFileSync(directory + '/' + file, 'utf8')
       for (const [, key] of code.matchAll(/String\(localized:\s*"([^"]+)"/g)) {
         assert.ok(turkish.has(key), file + ' · ' + key)
       }
     }
   }
-  t.diagnostic(turkish.size + ' matching translation keys. Resource check only.')
+  context.diagnostic(turkish.size + ' matching translation keys. Resource check only.')
 })
 
 test('Desktop and mobile web start in English and the Windows installer uses English', () => {
