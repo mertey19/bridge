@@ -10,4 +10,5 @@ await build({
   legalComments: 'external',
   define: { 'process.env.NODE_ENV': '"production"' },
 })
-for (const f of ['index.html', 'bridge.svg']) fs.copyFileSync(root + 'src/' + f, root + 'dist/' + f)
+for (const asset of ['index.html', 'bridge.svg'])
+  fs.copyFileSync(root + 'src/' + asset, root + 'dist/' + asset)

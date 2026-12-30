@@ -3,7 +3,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { hashFile } from '../crates/core/guard.mjs'
 
-const out = path.resolve('out')
+const outputDir = path.resolve('out')
 const setup = 'Bridge-Tauri-Setup-x64-unsigned.exe'
 const version = JSON.parse(fs.readFileSync('package.json')).version
 const source = 'Bridge-Source.zip'
@@ -16,9 +16,9 @@ const files = [
 ]
 fs.copyFileSync(
   path.resolve('target/release/bundle/nsis', 'Bridge_' + version + '_x64-setup.exe'),
-  path.join(out, setup),
+  path.join(outputDir, setup),
 )
-const archive = path.join(out, source)
+const archive = path.join(outputDir, source)
 const exclude = [
   'docs/evidence',
   'apps/desktop/dist',
@@ -46,7 +46,7 @@ execFileSync(
     '-a',
     '-cf',
     archive,
-    ...exclude.map((f) => '--exclude=' + f),
+    ...exclude.map((pattern) => '--exclude=' + pattern),
     '.github',
     '.gitignore',
     '.gitattributes',
@@ -91,12 +91,12 @@ for (const name of [
   if (!names.includes(name)) throw Error('Missing ' + name)
 const report = []
 for (const file of files) {
-  const f = path.join(out, file)
-  report.push({ file, size: fs.statSync(f).size, sha256: await hashFile(f) })
+  const artifactPath = path.join(outputDir, file)
+  report.push({ file, size: fs.statSync(artifactPath).size, sha256: await hashFile(artifactPath) })
 }
 fs.writeFileSync(
-  path.join(out, 'SHA256SUMS'),
+  path.join(outputDir, 'SHA256SUMS'),
   report.map((row) => row.sha256 + '  ' + row.file).join('\n') + '\n',
 )
-fs.writeFileSync(path.join(out, 'RELEASE.json'), JSON.stringify(report, null, 2) + '\n')
+fs.writeFileSync(path.join(outputDir, 'RELEASE.json'), JSON.stringify(report, null, 2) + '\n')
 console.table(report)

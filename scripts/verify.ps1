@@ -2,8 +2,8 @@ param([switch]$Native,[switch]$Large)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 New-Item -ItemType Directory -Force -Path '.build','docs/evidence' | Out-Null
-foreach($cmd in @('node.exe','npm.cmd','tar.exe')) {
-  if (!(Get-Command $cmd -ErrorAction SilentlyContinue)){throw "Missing command $cmd"}
+foreach($requiredTool in @('node.exe','npm.cmd','tar.exe')) {
+  if (!(Get-Command $requiredTool -ErrorAction SilentlyContinue)){throw "Missing command $requiredTool"}
 }
 function Invoke-BridgeCheck {
   param([string]$Tool,[string[]]$Arguments)

@@ -4,21 +4,21 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
-class Setup
+class BridgeInstaller
 {
-    static string Extract(string parent)
+    static string ExtractRuntime(string installRoot)
     {
-        string dir = Path.GetFullPath(Path.Combine(parent, "Bridge-1.1.1-alpha.1"));
-        if (Directory.Exists(dir))
-            throw new IOException("Destination already exists: " + dir);
-        Directory.CreateDirectory(dir);
-        using (var raw = Assembly.GetExecutingAssembly().GetManifestResourceStream("bridge.zip")) using (
-            var zip = new ZipArchive(raw, ZipArchiveMode.Read))
+        string installDirectory = Path.GetFullPath(Path.Combine(installRoot, "Bridge-1.1.1-alpha.1"));
+        if (Directory.Exists(installDirectory))
+            throw new IOException("Destination already exists: " + installDirectory);
+        Directory.CreateDirectory(installDirectory);
+        using (var embeddedArchive = Assembly.GetExecutingAssembly().GetManifestResourceStream("bridge.zip")) using (
+            var archive = new ZipArchive(embeddedArchive, ZipArchiveMode.Read))
         {
-            foreach (var entry in zip.Entries)
+            foreach (var entry in archive.Entries)
             {
-                string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
-                if (!target.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                string target = Path.GetFullPath(Path.Combine(installDirectory, entry.FullName));
+                if (!target.StartsWith(installDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     throw new IOException();
                 if (entry.Name.Length == 0)
                     continue;
@@ -26,7 +26,7 @@ class Setup
                 entry.ExtractToFile(target, false);
             }
         }
-        return dir;
+        return installDirectory;
     }
     [STAThread]
     static int Main(string[] args)
@@ -35,24 +35,24 @@ class Setup
         {
             if (args.Length == 2 && args[0] == "--extract")
             {
-                Extract(args[1]);
+                ExtractRuntime(args[1]);
                 return 0;
             }
-            string parent =
+            string installRoot =
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
-            if (MessageBox.Show("Bridge 1.1.1 alpha 1 · Windows x64\nRequires Node.js 24.12 or later.\n" + parent +
+            if (MessageBox.Show("Bridge 1.1.1 alpha 1 · Windows x64\nRequires Node.js 24.12 or later.\n" + installRoot +
                                     "\nInstall Bridge here?",
                                 "Bridge", MessageBoxButtons.OKCancel) != DialogResult.OK)
                 return 1;
-            var dir = Extract(parent);
-            MessageBox.Show("Installation complete. Open Bridge.cmd to start.\n" + dir, "Bridge");
-            System.Diagnostics.Process.Start("explorer.exe", dir);
+            var installDirectory = ExtractRuntime(installRoot);
+            MessageBox.Show("Installation complete. Open Bridge.cmd to start.\n" + installDirectory, "Bridge");
+            System.Diagnostics.Process.Start("explorer.exe", installDirectory);
             return 0;
         }
-        catch (Exception ex)
+        catch (Exception error)
         {
             if (args.Length == 0)
-                MessageBox.Show(ex.Message, "Bridge");
+                MessageBox.Show(error.Message, "Bridge");
             return 2;
         }
     }
