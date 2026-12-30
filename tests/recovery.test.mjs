@@ -16,27 +16,27 @@ for (const stage of [
   'beforeCommit',
   'afterCommit',
 ]) {
-  test('B11-02 restart after ' + stage + ' preserves both files exactly once', (t) => {
-    for (let n = 0; n < 3; n++) {
-      const root = workspace(t),
-        dir = path.join(root, 'data'),
+  test('B11-02 restart after ' + stage + ' preserves both files exactly once', (context) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const root = workspace(context),
+        dataDir = path.join(root, 'data'),
         profile = path.join(root, 'profile')
-      fs.mkdirSync(dir)
-      fs.writeFileSync(path.join(dir, 'notes.txt'), 'old')
+      fs.mkdirSync(dataDir)
+      fs.writeFileSync(path.join(dataDir, 'notes.txt'), 'old')
       const child = spawnSync(process.execPath, ['tests/recovery-interrupt.mjs', root, stage], {
         windowsHide: true,
       })
       assert.equal(child.status, 70, String(child.stderr))
-      for (let i = 0; i < 2; i++) {
+      for (let restart = 0; restart < 2; restart++) {
         const store = new TransferStore(profile)
         try {
           const rows = recoveryList(store)
           assert.equal(rows.length, 1)
           assert.equal(rows[0].state, 'ready')
-          assert.equal(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8'), 'new')
-          if (i) {
+          assert.equal(fs.readFileSync(path.join(dataDir, 'notes.txt'), 'utf8'), 'new')
+          if (restart) {
             restoreBackup(store, { id: rows[0].id })
-            assert.equal(fs.readFileSync(path.join(dir, 'notes (1).txt'), 'utf8'), 'old')
+            assert.equal(fs.readFileSync(path.join(dataDir, 'notes (1).txt'), 'utf8'), 'old')
             assert.throws(() => restoreBackup(store, { id: rows[0].id }))
             assert.equal(recoveryList(store).length, 0)
           }
@@ -47,9 +47,9 @@ for (const stage of [
     }
   })
 }
-test('upgrade interruption and ENOSPC roll back without widening any grant', (t) => {
+test('upgrade interruption and ENOSPC roll back without widening any grant', (context) => {
   for (const stage of ['power', 'space']) {
-    const root = workspace(t)
+    const root = workspace(context)
     const file = path.join(root, 'bridge.sqlite')
     const legacy = new DatabaseSync(file)
     legacy.exec(fs.readFileSync('crates/core/001.sql', 'utf8'))
@@ -64,7 +64,7 @@ test('upgrade interruption and ENOSPC roll back without widening any grant', (t)
     const check = new DatabaseSync(file)
     assert.equal(check.prepare("select * from settings where key='profile:1.1'").get(), undefined)
     check.close()
-    for (let n = 0; n < 2; n++) {
+    for (let restart = 0; restart < 2; restart++) {
       const reopened = new TransferStore(root)
       assert.deepEqual(reopened.peer('a'.repeat(64)).permissions, ['file'])
       assert.equal(reopened.setting('profile:1.1'), '1')

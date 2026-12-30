@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { TransferStore } from '../crates/core/store.mjs'
 
-const [dir, stage] = process.argv.slice(2)
+const [profileDir, stage] = process.argv.slice(2)
 const original = DatabaseSync.prototype.exec
 DatabaseSync.prototype.exec = function (sql) {
   if (sql === 'COMMIT') {
@@ -11,7 +11,7 @@ DatabaseSync.prototype.exec = function (sql) {
   return original.call(this, sql)
 }
 try {
-  new TransferStore(dir)
+  new TransferStore(profileDir)
 } catch (error) {
   if (error.code === 'ENOSPC') process.exit(72)
   throw error

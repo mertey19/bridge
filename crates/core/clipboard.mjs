@@ -4,7 +4,7 @@ import { isUtf8 } from 'node:buffer'
 import { check, protocol, validateLocalPath } from './guard.mjs'
 
 export function clipboardBounds(bytes, width, height, limits = protocol.clipboard) {
-  for (const n of [bytes, width, height]) check(Number.isSafeInteger(n) && n > 0)
+  for (const value of [bytes, width, height]) check(Number.isSafeInteger(value) && value > 0)
   check(
     bytes <= Math.min(protocol.clipboard.maxBytes, limits.maxBytes) &&
       width * height <= Math.min(protocol.clipboard.maxPixels, limits.maxPixels),
@@ -17,62 +17,75 @@ export function validateClipboard(file, name) {
   const bytes = fs.readFileSync(file)
   if (/\.txt$/i.test(name)) return check(isUtf8(bytes) && !bytes.includes(0))
   check(/\.png$/i.test(name) && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
-  const data = []
+  const imageChunks = []
   let width,
     height,
-    depth,
-    color,
-    bits,
+    bitDepth,
+    colorType,
+    bitsPerPixel,
     interlace,
-    palette = false,
-    finished = false,
-    closed = false
-  for (let pos = 8; pos < bytes.length;) {
-    check(!finished && pos + 12 <= size)
-    const length = bytes.readUInt32BE(pos),
-      end = pos + 8 + length
+    hasPalette = false,
+    foundEnd = false,
+    imageDataClosed = false
+  for (let chunkStart = 8; chunkStart < bytes.length;) {
+    check(!foundEnd && chunkStart + 12 <= size)
+    const length = bytes.readUInt32BE(chunkStart),
+      checksumOffset = chunkStart + 8 + length
     check(
-      end + 4 <= size && crc32(bytes.subarray(pos + 4, end)) === bytes.readUInt32BE(end),
+      checksumOffset + 4 <= size &&
+        crc32(bytes.subarray(chunkStart + 4, checksumOffset)) ===
+          bytes.readUInt32BE(checksumOffset),
       'INTEGRITY',
     )
-    const type = bytes.toString('latin1', pos + 4, pos + 8),
-      chunk = bytes.subarray(pos + 8, end)
-    check(/^[A-Za-z]{4}$/.test(type) && (pos !== 8 || type === 'IHDR'))
+    const type = bytes.toString('latin1', chunkStart + 4, chunkStart + 8),
+      chunk = bytes.subarray(chunkStart + 8, checksumOffset)
+    check(/^[A-Za-z]{4}$/.test(type) && (chunkStart !== 8 || type === 'IHDR'))
     if (type === 'IHDR') {
-      check(pos === 8 && length === 13)
+      check(chunkStart === 8 && length === 13)
       width = chunk.readUInt32BE(0)
       height = chunk.readUInt32BE(4)
       clipboardBounds(size, width, height)
-      depth = chunk[8]
-      color = chunk[9]
+      bitDepth = chunk[8]
+      colorType = chunk[9]
       interlace = chunk[12]
-      const valid = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] }
-      check(valid[color]?.includes(depth) && chunk[10] === 0 && chunk[11] === 0 && interlace <= 1)
-      bits = depth * { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[color]
+      const allowedDepths = {
+        0: [1, 2, 4, 8, 16],
+        2: [8, 16],
+        3: [1, 2, 4, 8],
+        4: [8, 16],
+        6: [8, 16],
+      }
+      check(
+        allowedDepths[colorType]?.includes(bitDepth) &&
+          chunk[10] === 0 &&
+          chunk[11] === 0 &&
+          interlace <= 1,
+      )
+      bitsPerPixel = bitDepth * { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType]
     } else if (type === 'PLTE') {
       check(
-        !palette &&
-          !data.length &&
-          color !== 0 &&
-          color !== 4 &&
+        !hasPalette &&
+          !imageChunks.length &&
+          colorType !== 0 &&
+          colorType !== 4 &&
           length > 0 &&
           length % 3 === 0 &&
           length <= 768,
       )
-      palette = true
+      hasPalette = true
     } else if (type === 'IDAT') {
-      check(!closed && (color !== 3 || palette) && data.length < 65536)
-      data.push(chunk)
+      check(!imageDataClosed && (colorType !== 3 || hasPalette) && imageChunks.length < 65536)
+      imageChunks.push(chunk)
     } else if (type === 'IEND') {
-      check(length === 0 && data.length)
-      finished = true
+      check(length === 0 && imageChunks.length)
+      foundEnd = true
     } else {
       check(/^[a-z]/.test(type))
-      if (data.length) closed = true
+      if (imageChunks.length) imageDataClosed = true
     }
-    pos = end + 4
+    chunkStart = checksumOffset + 4
   }
-  check(finished)
+  check(foundEnd)
   const passes = interlace
     ? [
         [0, 0, 8, 8],
@@ -85,22 +98,22 @@ export function validateClipboard(file, name) {
       ]
     : [[0, 0, 1, 1]]
   const layout = passes
-    .filter(([x, y]) => width > x && height > y)
-    .map(([x, y, dx, dy]) => [
-      1 + Math.ceil((Math.ceil((width - x) / dx) * bits) / 8),
-      Math.ceil((height - y) / dy),
+    .filter(([startX, startY]) => width > startX && height > startY)
+    .map(([startX, startY, stepX, stepY]) => [
+      1 + Math.ceil((Math.ceil((width - startX) / stepX) * bitsPerPixel) / 8),
+      Math.ceil((height - startY) / stepY),
     ])
-  const total = layout.reduce((n, [stride, rows]) => n + stride * rows, 0)
+  const decodedSize = layout.reduce((byteCount, [stride, rows]) => byteCount + stride * rows, 0)
   let decoded
   try {
-    decoded = inflateSync(Buffer.concat(data), { maxOutputLength: total })
+    decoded = inflateSync(Buffer.concat(imageChunks), { maxOutputLength: decodedSize })
   } catch {
     throw Error('INTEGRITY')
   }
-  check(decoded.length === total, 'INTEGRITY')
+  check(decoded.length === decodedSize, 'INTEGRITY')
   let offset = 0
   for (const [stride, rows] of layout) {
-    for (let y = 0; y < rows; y++, offset += stride) check(decoded[offset] <= 4, 'INVALID')
+    for (let row = 0; row < rows; row++, offset += stride) check(decoded[offset] <= 4, 'INVALID')
   }
   return { width, height }
 }

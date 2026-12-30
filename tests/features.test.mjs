@@ -7,12 +7,12 @@ import { BridgePeer } from '../crates/transport/peer.mjs'
 import { workspace } from './support.mjs'
 import { manageShare } from '../crates/core/sync.mjs'
 import { hashBytes, protocol } from '../crates/core/guard.mjs'
-test('live socket features', async (t) => {
+test('live socket features', async (context) => {
   let cleanup
-  const dir = workspace({ after: (fn) => (cleanup = fn) })
-  const leftPeer = await new BridgePeer(path.join(dir, 'A'), 'A').open()
-  const rightPeer = await new BridgePeer(path.join(dir, 'B'), 'B').open()
-  t.after(() => {
+  const workspaceDir = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
+  const leftPeer = await new BridgePeer(path.join(workspaceDir, 'A'), 'A').open()
+  const rightPeer = await new BridgePeer(path.join(workspaceDir, 'B'), 'B').open()
+  context.after(() => {
     leftPeer.close()
     rightPeer.close()
     cleanup()
@@ -21,27 +21,27 @@ test('live socket features', async (t) => {
     rightPin = rightPeer.keys.pin
   leftPeer.addPeer(rightPeer.invite())
   rightPeer.addPeer(leftPeer.invite())
-  const enable = ['file', 'clipboard', 'link', 'folder']
-  leftPeer.permissions(rightPin, enable)
-  rightPeer.permissions(leftPin, enable)
-  await t.test('automatic acceptance is per peer, inbox and file permission', async () => {
-    const source = path.join(dir, 'auto.txt')
+  const permissions = ['file', 'clipboard', 'link', 'folder']
+  leftPeer.permissions(rightPin, permissions)
+  rightPeer.permissions(leftPin, permissions)
+  await context.test('automatic acceptance is per peer, inbox and file permission', async () => {
+    const source = path.join(workspaceDir, 'auto.txt')
     fs.writeFileSync(source, 'one device')
     rightPeer.autoAccept(leftPin, true)
-    const send = await leftPeer.queue(rightPin, source)
-    assert.equal((await leftPeer.send(send)).status, 'done')
+    const fileTransferId = await leftPeer.queue(rightPin, source)
+    assert.equal((await leftPeer.send(fileTransferId)).status, 'done')
     assert.equal(fs.readFileSync(path.join(rightPeer.inbox, 'auto.txt'), 'utf8'), 'one device')
-    const clip = await leftPeer.queue(rightPin, source, 'clipboard')
-    assert.equal((await leftPeer.send(clip)).status, 'pending')
-    rightPeer.control(clip, 'denied')
+    const clipboardTransferId = await leftPeer.queue(rightPin, source, 'clipboard')
+    assert.equal((await leftPeer.send(clipboardTransferId)).status, 'pending')
+    rightPeer.control(clipboardTransferId, 'denied')
     rightPeer.permissions(leftPin, [])
-    rightPeer.permissions(leftPin, enable)
+    rightPeer.permissions(leftPin, permissions)
     assert.equal(rightPeer.state().peers[0].auto, false)
-    const next = await leftPeer.queue(rightPin, source)
-    assert.equal((await leftPeer.send(next)).status, 'pending')
-    rightPeer.control(next, 'denied')
+    const nextTransferId = await leftPeer.queue(rightPin, source)
+    assert.equal((await leftPeer.send(nextTransferId)).status, 'pending')
+    rightPeer.control(nextTransferId, 'denied')
   })
-  await t.test(
+  await context.test(
     'clipboard and link transport · duplicate, Unicode, delivery acknowledgment',
     async () => {
       const values = [
@@ -49,16 +49,16 @@ test('live socket features', async (t) => {
         ['link', 'https://example.com/page?q=1#test'],
       ]
       for (const [kind, text] of values) {
-        const file = path.join(dir, kind + '.txt')
+        const file = path.join(workspaceDir, kind + '.txt')
         fs.writeFileSync(file, text)
-        const id = await leftPeer.queue(rightPin, file, kind)
-        await leftPeer.send(id)
-        rightPeer.control(id, 'accept')
-        assert.equal((await leftPeer.send(id)).status, 'done')
-        const result = rightPeer.job(id)
+        const transferId = await leftPeer.queue(rightPin, file, kind)
+        await leftPeer.send(transferId)
+        rightPeer.control(transferId, 'accept')
+        assert.equal((await leftPeer.send(transferId)).status, 'done')
+        const result = rightPeer.job(transferId)
         assert.equal(fs.readFileSync(result.file, 'utf8'), text)
         await assert.rejects(
-          leftPeer.call(rightPin, 'chunk/' + id + '/0', Buffer.from(text)),
+          leftPeer.call(rightPin, 'chunk/' + transferId + '/0', Buffer.from(text)),
           /CONFLICT/,
         )
         rightPeer.clearPrivate(result)
@@ -66,17 +66,17 @@ test('live socket features', async (t) => {
       }
     },
   )
-  await t.test(
+  await context.test(
     'binary PNG sent for explicit paste, permission withdrawn mid-transfer',
     async () => {
-      const file = path.join(dir, 'Clipboard.png')
+      const file = path.join(workspaceDir, 'Clipboard.png')
       const png = fs.readFileSync('apps/desktop/src-tauri/icons/icon.png')
       fs.writeFileSync(file, png)
-      const id = await leftPeer.queue(rightPin, file, 'clipboard')
-      await leftPeer.send(id)
-      rightPeer.control(id, 'accept')
-      await leftPeer.send(id)
-      assert.deepEqual(fs.readFileSync(rightPeer.job(id).file), png)
+      const transferId = await leftPeer.queue(rightPin, file, 'clipboard')
+      await leftPeer.send(transferId)
+      rightPeer.control(transferId, 'accept')
+      await leftPeer.send(transferId)
+      assert.deepEqual(fs.readFileSync(rightPeer.job(transferId).file), png)
       const cancel = await leftPeer.queue(rightPin, file, 'clipboard')
       await leftPeer.send(cancel)
       rightPeer.control(cancel, 'accept')
@@ -85,144 +85,153 @@ test('live socket features', async (t) => {
       assert.equal(rightPeer.job(cancel).status, 'cancelled')
     },
   )
-  await t.test(
+  await context.test(
     'poll/download and confirmed receipt · receiver has no listening endpoint',
     async () => {
-      const file = path.join(dir, 'Return.txt')
+      const file = path.join(workspaceDir, 'Return.txt')
       fs.writeFileSync(file, 'return')
-      const id = await leftPeer.queue(rightPin, file)
-      const item = (await rightPeer.call(leftPin, 'poll')).items.find((i) => i.id === id)
-      const bytes = await rightPeer.call(leftPin, 'read/' + id, { offset: 0 }, true)
+      const transferId = await leftPeer.queue(rightPin, file)
+      const item = (await rightPeer.call(leftPin, 'poll')).items.find(
+        (offer) => offer.id === transferId,
+      )
+      const bytes = await rightPeer.call(leftPin, 'read/' + transferId, { offset: 0 }, true)
       assert.equal(item.sha, hashBytes(bytes))
-      assert.notEqual(leftPeer.job(id).status, 'done')
+      assert.notEqual(leftPeer.job(transferId).status, 'done')
       await assert.rejects(
-        rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes('bad'), size: bytes.length }),
+        rightPeer.call(leftPin, 'receipt/' + transferId, {
+          sha: hashBytes('bad'),
+          size: bytes.length,
+        }),
         /INTEGRITY/,
       )
-      await rightPeer.call(leftPin, 'receipt/' + id, { sha: hashBytes(bytes), size: bytes.length })
-      assert.equal(leftPeer.job(id).status, 'done')
+      await rightPeer.call(leftPin, 'receipt/' + transferId, {
+        sha: hashBytes(bytes),
+        size: bytes.length,
+      })
+      assert.equal(leftPeer.job(transferId).status, 'done')
     },
   )
-  await t.test(
+  await context.test(
     'sync preview, no-op pass, both changes preserved, rollback and permission denial',
     async () => {
-      const left = path.join(dir, 'left'),
-        right = path.join(dir, 'right')
+      const left = path.join(workspaceDir, 'left'),
+        right = path.join(workspaceDir, 'right')
       fs.mkdirSync(left)
       fs.mkdirSync(right)
-      const run = (op) => manageShare(leftPeer, { pin: rightPin, folder: left, op })
-      await run('select')
+      const manageLeft = (operation) =>
+        manageShare(leftPeer, { pin: rightPin, folder: left, op: operation })
+      await manageLeft('select')
       await manageShare(rightPeer, { pin: leftPin, folder: right, op: 'select' })
-      const src = path.join(right, 'a.txt'),
-        dest = path.join(left, 'a.txt')
-      fs.writeFileSync(src, 'first')
-      assert.deepEqual((await run('preview')).items, ['+ a.txt'])
-      assert.ok(!fs.existsSync(dest))
-      await run('apply')
-      assert.deepEqual((await run('preview')).items, ['✓'])
-      assert.deepEqual((await run('apply')).items, [])
-      fs.writeFileSync(src, 'second')
-      await run('preview')
-      await run('apply')
-      assert.equal(fs.readFileSync(dest, 'utf8'), 'second')
-      await run('undo')
+      const sourceFile = path.join(right, 'a.txt'),
+        destinationFile = path.join(left, 'a.txt')
+      fs.writeFileSync(sourceFile, 'first')
+      assert.deepEqual((await manageLeft('preview')).items, ['+ a.txt'])
+      assert.ok(!fs.existsSync(destinationFile))
+      await manageLeft('apply')
+      assert.deepEqual((await manageLeft('preview')).items, ['✓'])
+      assert.deepEqual((await manageLeft('apply')).items, [])
+      fs.writeFileSync(sourceFile, 'second')
+      await manageLeft('preview')
+      await manageLeft('apply')
+      assert.equal(fs.readFileSync(destinationFile, 'utf8'), 'second')
+      await manageLeft('undo')
       assert.equal(fs.readFileSync(path.join(left, 'a (1).txt'), 'utf8'), 'first')
-      fs.writeFileSync(src, 'remote')
-      fs.writeFileSync(dest, 'local')
-      assert.deepEqual((await run('preview')).items, ['≠ a.txt'])
-      await run('apply')
-      assert.equal(fs.readFileSync(dest, 'utf8'), 'local')
+      fs.writeFileSync(sourceFile, 'remote')
+      fs.writeFileSync(destinationFile, 'local')
+      assert.deepEqual((await manageLeft('preview')).items, ['≠ a.txt'])
+      await manageLeft('apply')
+      assert.equal(fs.readFileSync(destinationFile, 'utf8'), 'local')
       assert.equal(fs.readFileSync(path.join(left, 'a (2).txt'), 'utf8'), 'remote')
       await assert.rejects(leftPeer.call(rightPin, 'block', { name: '../escape', offset: 0 }, true))
       rightPeer.permissions(leftPin, ['file'])
-      await assert.rejects(run('preview'), /DENIED/)
-      assert.equal(fs.readFileSync(dest, 'utf8'), 'local')
+      await assert.rejects(manageLeft('preview'), /DENIED/)
+      assert.equal(fs.readFileSync(destinationFile, 'utf8'), 'local')
     },
   )
-  await t.test(
+  await context.test(
     'recursive two-way review, source protection, opt-in recovery and inaccessible shares',
     async () => {
-      leftPeer.permissions(rightPin, enable)
-      rightPeer.permissions(leftPin, enable)
-      const left = path.join(dir, 'nested-A'),
-        right = path.join(dir, 'nested-B')
+      leftPeer.permissions(rightPin, permissions)
+      rightPeer.permissions(leftPin, permissions)
+      const left = path.join(workspaceDir, 'nested-A'),
+        right = path.join(workspaceDir, 'nested-B')
       for (const folder of [left, right])
         fs.mkdirSync(path.join(folder, 'Ödev'), { recursive: true })
-      const A = (op, opts = {}) =>
-        manageShare(leftPeer, { pin: rightPin, folder: left, op, ...opts })
-      const B = (op, opts = {}) =>
-        manageShare(rightPeer, { pin: leftPin, folder: right, op, ...opts })
-      const sync = async (fn, opts) => {
-        await fn('preview', opts)
-        return fn('apply', opts)
+      const manageLeft = (operation, options = {}) =>
+        manageShare(leftPeer, { pin: rightPin, folder: left, op: operation, ...options })
+      const manageRight = (operation, options = {}) =>
+        manageShare(rightPeer, { pin: leftPin, folder: right, op: operation, ...options })
+      const sync = async (manageFolder, options) => {
+        await manageFolder('preview', options)
+        return manageFolder('apply', options)
       }
       const local = path.join(left, 'Ödev', 'A.txt'),
         remote = path.join(right, 'Ödev', 'A.txt')
       fs.writeFileSync(local, 'v1')
       fs.writeFileSync(path.join(right, 'B.txt'), 'from B')
       fs.writeFileSync(path.join(right, 'skip.txt'), 'not shared')
-      await A('select')
-      await B('select', { exclude: ['skip.txt'] })
-      await sync(A)
-      await sync(B)
+      await manageLeft('select')
+      await manageRight('select', { exclude: ['skip.txt'] })
+      await sync(manageLeft)
+      await sync(manageRight)
       assert.equal(fs.readFileSync(remote, 'utf8'), 'v1')
       assert.equal(fs.readFileSync(path.join(left, 'B.txt'), 'utf8'), 'from B')
       assert.equal(fs.existsSync(path.join(left, 'skip.txt')), false)
-      await A('select', { mode: 'source' })
-      await assert.rejects(A('preview'), /DENIED/)
-      await B('select', { mode: 'receive' })
-      await sync(B)
+      await manageLeft('select', { mode: 'source' })
+      await assert.rejects(manageLeft('preview'), /DENIED/)
+      await manageRight('select', { mode: 'receive' })
+      await sync(manageRight)
       fs.unlinkSync(local)
-      assert.deepEqual((await B('preview')).items, ['✓'])
+      assert.deepEqual((await manageRight('preview')).items, ['✓'])
       assert.equal(fs.existsSync(remote), true)
-      const opt = { allowRemove: true }
-      assert.deepEqual((await B('preview', opt)).items, ['− Ödev/A.txt'])
-      await B('apply', opt)
+      const removalOptions = { allowRemove: true }
+      assert.deepEqual((await manageRight('preview', removalOptions)).items, ['− Ödev/A.txt'])
+      await manageRight('apply', removalOptions)
       assert.equal(fs.existsSync(remote), false)
-      await B('undo')
+      await manageRight('undo')
       assert.equal(fs.readFileSync(remote, 'utf8'), 'v1')
-      await A('pause')
-      await assert.rejects(B('preview', opt), /BUSY/)
-      await A('resume')
+      await manageLeft('pause')
+      await assert.rejects(manageRight('preview', removalOptions), /BUSY/)
+      await manageLeft('resume')
       fs.renameSync(left, left + '-offline')
-      await assert.rejects(B('preview', opt))
+      await assert.rejects(manageRight('preview', removalOptions))
       assert.equal(fs.existsSync(remote), true)
       fs.renameSync(left + '-offline', left)
-      await A('select', { mode: 'both' })
-      await B('select', { mode: 'both' })
-      await B('preview')
+      await manageLeft('select', { mode: 'both' })
+      await manageRight('select', { mode: 'both' })
+      await manageRight('preview')
       fs.writeFileSync(path.join(left, 'new.txt'), 'arrived later')
-      await assert.rejects(B('apply'), /CONFLICT/)
+      await assert.rejects(manageRight('apply'), /CONFLICT/)
       assert.equal(fs.existsSync(path.join(right, 'new.txt')), false)
     },
   )
-  await t.test(
+  await context.test(
     'folder watcher and periodic reconciliation only propose changes, revoke stops watching',
     async () => {
-      leftPeer.permissions(rightPin, enable)
-      rightPeer.permissions(leftPin, enable)
-      const left = path.join(dir, 'watch-left'),
-        right = path.join(dir, 'watch-right')
+      leftPeer.permissions(rightPin, permissions)
+      rightPeer.permissions(leftPin, permissions)
+      const left = path.join(workspaceDir, 'watch-left'),
+        right = path.join(workspaceDir, 'watch-right')
       for (const folder of [left, right]) fs.mkdirSync(folder)
       await manageShare(leftPeer, { pin: rightPin, folder: left, op: 'select', mode: 'source' })
       await manageShare(rightPeer, { pin: leftPin, folder: right, op: 'select', mode: 'receive' })
-      const review = async (count) => {
+      const expectChangeCount = async (count) => {
         await rightPeer.call(leftPin, 'hello')
-        for (let i = 0; i < 50 && rightPeer.watches.get(leftPin)?.busy; i++)
+        for (let attempt = 0; attempt < 50 && rightPeer.watches.get(leftPin)?.busy; attempt++)
           await new Promise((resolve) => setTimeout(resolve, 40))
-        assert.equal(rightPeer.state().peers.find((p) => p.pin === leftPin).changes, count)
+        assert.equal(rightPeer.state().peers.find((peer) => peer.pin === leftPin).changes, count)
       }
-      await review(0)
+      await expectChangeCount(0)
       const token = leftPeer.watches.get(rightPin).rev
       fs.writeFileSync(path.join(left, 'one.txt'), '1')
-      for (let i = 0; i < 50 && leftPeer.watches.get(rightPin).rev === token; i++)
+      for (let attempt = 0; attempt < 50 && leftPeer.watches.get(rightPin).rev === token; attempt++)
         await new Promise((resolve) => setTimeout(resolve, 40))
       assert.notEqual(leftPeer.watches.get(rightPin).rev, token)
-      await review(1)
+      await expectChangeCount(1)
       leftPeer.watches.get(rightPin).watcher?.close()
       fs.writeFileSync(path.join(left, 'two.txt'), '2')
       rightPeer.watches.get(leftPin).checked = Date.now() - 120001
-      await review(2)
+      await expectChangeCount(2)
       assert.deepEqual(fs.readdirSync(right), [])
       rightPeer.permissions(leftPin, ['file'])
       assert.equal(rightPeer.watches.size, 0)
@@ -230,12 +239,12 @@ test('live socket features', async (t) => {
       assert.equal(leftPeer.watches.size, 0)
     },
   )
-  await t.test(
+  await context.test(
     'folder blocks reject traversal, absolute paths, aliases, device names and junctions',
     async () => {
-      leftPeer.permissions(rightPin, enable)
-      rightPeer.permissions(leftPin, enable)
-      const root = path.join(dir, 'folder-guards')
+      leftPeer.permissions(rightPin, permissions)
+      rightPeer.permissions(leftPin, permissions)
+      const root = path.join(workspaceDir, 'folder-guards')
       fs.mkdirSync(root)
       fs.writeFileSync(path.join(root, 'ok.txt'), 'ready')
       await manageShare(leftPeer, { pin: rightPin, folder: root, op: 'select', mode: 'source' })
@@ -256,7 +265,7 @@ test('live socket features', async (t) => {
           /DENIED|INVALID|CONFLICT/,
         )
       }
-      const elsewhere = path.join(dir, 'outside-share')
+      const elsewhere = path.join(workspaceDir, 'outside-share')
       fs.mkdirSync(elsewhere)
       fs.writeFileSync(path.join(elsewhere, 'private.txt'), 'protected')
       fs.symlinkSync(
@@ -277,7 +286,7 @@ test('live socket features', async (t) => {
       )
     },
   )
-  await t.test('unauthorized and expired commands, no desktop input generated', async () => {
+  await context.test('unauthorized and expired commands, no desktop input generated', async () => {
     for (const mode of ['input', 'presentation', 'media']) {
       await assert.rejects(
         leftPeer.call(rightPin, mode, { id: randomUUID(), op: 'tap', at: Date.now() }),
@@ -292,18 +301,22 @@ test('live socket features', async (t) => {
       /DENIED|UNAVAILABLE/,
     )
     if (process.platform === 'win32' || process.platform === 'darwin') {
-      const id = randomUUID()
-      const result = await leftPeer.call(rightPin, 'input', { id, op: 'request', at: Date.now() })
+      const transferId = randomUUID()
+      const result = await leftPeer.call(rightPin, 'input', {
+        id: transferId,
+        op: 'request',
+        at: Date.now(),
+      })
       assert.equal(result.status, 'pending')
       assert.equal(result.textOnly, process.platform === 'darwin')
       await assert.rejects(
-        leftPeer.call(rightPin, 'input', { id, op: 'request', at: Date.now() }),
+        leftPeer.call(rightPin, 'input', { id: transferId, op: 'request', at: Date.now() }),
         /CONFLICT/,
       )
       await assert.rejects(
         leftPeer.call(rightPin, 'input', {
           id: randomUUID(),
-          session: id,
+          session: transferId,
           op: 'tap',
           at: Date.now(),
         }),
@@ -313,29 +326,29 @@ test('live socket features', async (t) => {
       assert.equal(rightPeer.controlState, null)
     }
   })
-  await t.test('space limit, changed source, pause and resume', async () => {
-    const file = path.join(dir, 'changing.txt')
+  await context.test('space limit, changed source, pause and resume', async () => {
+    const file = path.join(workspaceDir, 'changing.txt')
     fs.writeFileSync(file, 'before')
-    const id = await leftPeer.queue(rightPin, file)
-    await leftPeer.send(id)
+    const transferId = await leftPeer.queue(rightPin, file)
+    await leftPeer.send(transferId)
     const actual = fs.statfsSync
     try {
       fs.statfsSync = () => ({ bavail: 0, bsize: 4096 })
-      assert.throws(() => rightPeer.control(id, 'accept'), /SPACE/)
-      assert.equal(rightPeer.job(id).status, 'pending')
+      assert.throws(() => rightPeer.control(transferId, 'accept'), /SPACE/)
+      assert.equal(rightPeer.job(transferId).status, 'pending')
     } finally {
       fs.statfsSync = actual
     }
-    rightPeer.control(id, 'accept')
-    rightPeer.control(id, 'pause')
-    assert.equal((await leftPeer.send(id)).status, 'paused')
-    rightPeer.control(id, 'resume')
+    rightPeer.control(transferId, 'accept')
+    rightPeer.control(transferId, 'pause')
+    assert.equal((await leftPeer.send(transferId)).status, 'paused')
+    rightPeer.control(transferId, 'resume')
     fs.writeFileSync(file, 'change')
-    await assert.rejects(leftPeer.send(id), /INTEGRITY/)
-    assert.equal(rightPeer.job(id).offset, 0)
+    await assert.rejects(leftPeer.send(transferId), /INTEGRITY/)
+    assert.equal(rightPeer.job(transferId).offset, 0)
     assert.ok(!fs.existsSync(path.join(rightPeer.inbox, 'changing.txt')))
   })
-  await t.test('oversized and invalid operations rejected', async () => {
+  await context.test('oversized and invalid operations rejected', async () => {
     await assert.rejects(
       leftPeer.call(rightPin, 'hello', { data: 'x'.repeat(17000) }),
       /TOO_LARGE|OFFLINE/,

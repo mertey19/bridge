@@ -18,9 +18,9 @@ const reviewedPlans = new WeakMap(),
   busyPeers = new WeakSet()
 function requireActiveShare(peer, pin) {
   peer.peer(pin, 'folder')
-  const text = peer.setting('syncConfig:' + pin)
-  check(text, 'DENIED')
-  const shareConfig = JSON.parse(text)
+  const savedConfig = peer.setting('syncConfig:' + pin)
+  check(savedConfig, 'DENIED')
+  const shareConfig = JSON.parse(savedConfig)
   check(!shareConfig.paused, 'BUSY')
   validateLocalPath(shareConfig.dir, true)
   const stat = fs.statSync(shareConfig.dir, { bigint: true })
@@ -28,8 +28,8 @@ function requireActiveShare(peer, pin) {
   return shareConfig
 }
 function assertShareUnchanged(peer, pin, shareConfig) {
-  const now = requireActiveShare(peer, pin)
-  check(now.rev === shareConfig.rev, 'CONFLICT')
+  const currentConfig = requireActiveShare(peer, pin)
+  check(currentConfig.rev === shareConfig.rev, 'CONFLICT')
 }
 function validateRelativePath(relativePath) {
   check(
@@ -46,20 +46,25 @@ function isIncluded(shareConfig, name) {
   const parts = validateRelativePath(name)
   return !parts.some((part) => shareConfig.exclude.includes(filenameKey(part)))
 }
-function resolveFile(shareConfig, name, create = false) {
+function resolveFile(shareConfig, name, createParents = false) {
   check(isIncluded(shareConfig, name), 'DENIED')
   const parts = validateRelativePath(name),
     base = parts.pop()
-  let dir = validateLocalPath(shareConfig.dir, true)
+  let parentDir = validateLocalPath(shareConfig.dir, true)
   for (const part of parts) {
-    const candidate = path.join(dir, part)
-    if (create && !fs.existsSync(candidate)) {
-      check(!fs.readdirSync(dir).some((n) => filenameKey(n) === filenameKey(part)), 'CONFLICT')
+    const candidate = path.join(parentDir, part)
+    if (createParents && !fs.existsSync(candidate)) {
+      check(
+        !fs
+          .readdirSync(parentDir)
+          .some((entryName) => filenameKey(entryName) === filenameKey(part)),
+        'CONFLICT',
+      )
       fs.mkdirSync(candidate)
     }
-    dir = validateLocalPath(candidate, true)
+    parentDir = validateLocalPath(candidate, true)
   }
-  return path.join(dir, base)
+  return path.join(parentDir, base)
 }
 function statRegularFile(file) {
   validateLocalPath(file)
@@ -72,38 +77,43 @@ function conflictKey(shareConfig, name) {
 }
 async function scanShare(peer, pin, shareConfig) {
   const files = [],
-    seen = new Set()
-  let count = 0
-  async function visit(directory, prefix) {
+    scannedPaths = new Set()
+  let entryCount = 0
+  async function scanDirectory(directory, prefix) {
     assertShareUnchanged(peer, pin, shareConfig)
-    for (const e of fs.readdirSync(validateLocalPath(directory, true), { withFileTypes: true })) {
-      if (e.name.startsWith('.bridge-')) continue
-      const name = prefix + e.name
+    for (const entry of fs.readdirSync(validateLocalPath(directory, true), {
+      withFileTypes: true,
+    })) {
+      if (entry.name.startsWith('.bridge-')) continue
+      const name = prefix + entry.name
       if (!isIncluded(shareConfig, name)) continue
-      check(!e.isSymbolicLink(), 'DENIED')
+      check(!entry.isSymbolicLink(), 'DENIED')
       const key = filenameKey(name)
-      check(!seen.has(key), 'CONFLICT')
-      seen.add(key)
-      check(++count <= 1024, 'TOO_LARGE')
-      const file = path.join(directory, e.name)
-      if (e.isDirectory()) {
-        await visit(file, name + '/')
+      check(!scannedPaths.has(key), 'CONFLICT')
+      scannedPaths.add(key)
+      check(++entryCount <= 1024, 'TOO_LARGE')
+      const file = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        await scanDirectory(file, name + '/')
         continue
       }
-      const stat = statRegularFile(file)
+      const beforeHash = statRegularFile(file)
       const hash = await hashFile(file)
-      const after = statRegularFile(file)
-      check(stat.mtimeMs === after.mtimeMs && stat.size === after.size, 'CONFLICT')
+      const afterHash = statRegularFile(file)
+      check(
+        beforeHash.mtimeMs === afterHash.mtimeMs && beforeHash.size === afterHash.size,
+        'CONFLICT',
+      )
       if (peer.setting(conflictKey(shareConfig, name)) === hash) continue
-      files.push({ name, size: stat.size, sha: hash })
+      files.push({ name, size: beforeHash.size, sha: hash })
       check(files.length <= 256, 'TOO_LARGE')
     }
   }
-  await visit(shareConfig.dir, '')
+  await scanDirectory(shareConfig.dir, '')
   assertShareUnchanged(peer, pin, shareConfig)
-  return files.sort((a, b) => a.name.localeCompare(b.name, 'en'))
+  return files.sort((left, right) => left.name.localeCompare(right.name, 'en'))
 }
-export async function serveShare(peer, pin, route, request, res) {
+export async function serveShare(peer, pin, route, request, response) {
   const shareConfig = requireActiveShare(peer, pin)
   check(shareConfig.mode !== 'receive', 'DENIED')
   if (route === 'manifest') {
@@ -122,8 +132,8 @@ export async function serveShare(peer, pin, route, request, res) {
   const stat = statRegularFile(file)
   check(Number.isSafeInteger(request.offset) && request.offset >= 0 && request.offset < stat.size)
   const buffer = peer.read({ file, size: stat.size }, request.offset)
-  res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-  res.end(buffer)
+  response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+  response.end(buffer)
 }
 function saveCommonHash(peer, pin, name, hash) {
   peer.run('INSERT OR REPLACE INTO sync VALUES(?,?,?)', pin, name, hash)
@@ -131,21 +141,30 @@ function saveCommonHash(peer, pin, name, hash) {
 }
 async function planChanges(peer, pin, shareConfig, allowRemove) {
   check(shareConfig.mode !== 'source', 'DENIED')
-  const local = await scanShare(peer, pin, shareConfig)
-  const { files: list, share, complete, count, digest } = await peer.call(pin, 'manifest')
-  if (complete !== undefined || count !== undefined || digest !== undefined)
+  const localFiles = await scanShare(peer, pin, shareConfig)
+  const {
+    files: remoteFiles,
+    share,
+    complete,
+    count: remoteCount,
+    digest,
+  } = await peer.call(pin, 'manifest')
+  if (complete !== undefined || remoteCount !== undefined || digest !== undefined)
     check(
       complete === true &&
-        Array.isArray(list) &&
-        count === list.length &&
-        digest === hashBytes(JSON.stringify(list)),
+        Array.isArray(remoteFiles) &&
+        remoteCount === remoteFiles.length &&
+        digest === hashBytes(JSON.stringify(remoteFiles)),
       'INTEGRITY',
     )
   assertShareUnchanged(peer, pin, shareConfig)
   check(
-    typeof share === 'string' && share.length === 36 && Array.isArray(list) && list.length <= 256,
+    typeof share === 'string' &&
+      share.length === 36 &&
+      Array.isArray(remoteFiles) &&
+      remoteFiles.length <= 256,
   )
-  const history = new Map(
+  const syncedHashes = new Map(
     peer
       .all('SELECT path,hash FROM sync WHERE pair=?', pin)
       .map((change) => [change.path, change.hash]),
@@ -153,42 +172,42 @@ async function planChanges(peer, pin, shareConfig, allowRemove) {
   const sameRemoteShare = peer.setting('source:' + pin) === share
   const rows = [],
     common = [],
-    seen = new Set()
-  for (const entry of list) {
-    const name = entry.name
+    remotePaths = new Set()
+  for (const remoteEntry of remoteFiles) {
+    const name = remoteEntry.name
     if (!isIncluded(shareConfig, name)) continue
     check(
-      isSha256(entry.sha) &&
-        Number.isSafeInteger(entry.size) &&
-        entry.size >= 0 &&
-        entry.size <= protocol.maxFile,
+      isSha256(remoteEntry.sha) &&
+        Number.isSafeInteger(remoteEntry.size) &&
+        remoteEntry.size >= 0 &&
+        remoteEntry.size <= protocol.maxFile,
     )
     const key = filenameKey(name)
-    check(!seen.has(key), 'CONFLICT')
-    seen.add(key)
-    const localEntry = local.find((x) => filenameKey(x.name) === key)
-    const last = sameRemoteShare ? history.get(name) : null
-    if (localEntry?.sha === entry.sha) {
-      common.push([name, entry.sha])
+    check(!remotePaths.has(key), 'CONFLICT')
+    remotePaths.add(key)
+    const localEntry = localFiles.find((file) => filenameKey(file.name) === key)
+    const lastSyncedHash = sameRemoteShare ? syncedHashes.get(name) : null
+    if (localEntry?.sha === remoteEntry.sha) {
+      common.push([name, remoteEntry.sha])
       continue
     }
-    if (!localEntry && last) {
+    if (!localEntry && lastSyncedHash) {
       rows.push({
         op: shareConfig.mode === 'receive' ? 'restore' : 'choose',
         name,
-        sha: entry.sha,
-        size: entry.size,
+        sha: remoteEntry.sha,
+        size: remoteEntry.size,
         old: null,
       })
       continue
     }
-    if (last === entry.sha && shareConfig.mode === 'receive') continue
+    if (lastSyncedHash === remoteEntry.sha && shareConfig.mode === 'receive') continue
     let protectedCopy
     if (localEntry) {
       const resolution = peer.setting('resolved:' + conflictKey(shareConfig, name))
       if (resolution) {
         const saved = JSON.parse(resolution)
-        if (saved.sha === entry.sha && saved.copy && isIncluded(shareConfig, saved.copy)) {
+        if (saved.sha === remoteEntry.sha && saved.copy && isIncluded(shareConfig, saved.copy)) {
           const file = resolveFile(shareConfig, saved.copy)
           if (fs.existsSync(file) && (await hashFile(file)) === saved.sha)
             protectedCopy = saved.copy
@@ -196,11 +215,11 @@ async function planChanges(peer, pin, shareConfig, allowRemove) {
       }
     }
     if (protectedCopy && shareConfig.mode === 'receive') continue
-    const verified = peer.setting('verified:' + pin + ':' + hashBytes(name)) === last
-    const outgoing = shareConfig.mode === 'both' && last === entry.sha && verified
-    const op = !localEntry
+    const verified = peer.setting('verified:' + pin + ':' + hashBytes(name)) === lastSyncedHash
+    const outgoing = shareConfig.mode === 'both' && lastSyncedHash === remoteEntry.sha && verified
+    const operation = !localEntry
       ? 'add'
-      : last === localEntry.sha &&
+      : lastSyncedHash === localEntry.sha &&
           localEntry.name === name &&
           (shareConfig.mode === 'receive' || verified)
         ? 'replace'
@@ -208,18 +227,21 @@ async function planChanges(peer, pin, shareConfig, allowRemove) {
           ? 'outgoing'
           : 'conflict'
     rows.push({
-      op,
+      op: operation,
       name,
-      sha: entry.sha,
-      size: entry.size,
+      sha: remoteEntry.sha,
+      size: remoteEntry.size,
       old: localEntry?.sha || null,
       protectedCopy,
     })
   }
   if (sameRemoteShare && allowRemove === true) {
-    for (const entry of local) {
-      if (!seen.has(filenameKey(entry.name)) && history.get(entry.name) === entry.sha)
-        rows.push({ op: 'recover', name: entry.name, old: entry.sha })
+    for (const localEntry of localFiles) {
+      if (
+        !remotePaths.has(filenameKey(localEntry.name)) &&
+        syncedHashes.get(localEntry.name) === localEntry.sha
+      )
+        rows.push({ op: 'recover', name: localEntry.name, old: localEntry.sha })
     }
   }
   return {
@@ -230,7 +252,12 @@ async function planChanges(peer, pin, shareConfig, allowRemove) {
     common,
     allowRemove: !!allowRemove,
     snapshot: hashBytes(
-      JSON.stringify({ local, list, shareConfig, permissions: peer.peer(pin).permissions }),
+      JSON.stringify({
+        local: localFiles,
+        list: remoteFiles,
+        shareConfig,
+        permissions: peer.peer(pin).permissions,
+      }),
     ),
   }
 }
@@ -266,7 +293,7 @@ async function applyChanges(peer, pin, shareConfig, plan, decisions) {
       }
     }
     const destination = resolveFile(shareConfig, change.name, true)
-    const dir = path.dirname(destination)
+    const destinationDir = path.dirname(destination)
     if (change.op === 'recover') {
       statRegularFile(destination)
       check((await hashFile(destination)) === change.old, 'CONFLICT')
@@ -277,34 +304,34 @@ async function applyChanges(peer, pin, shareConfig, plan, decisions) {
       items.push('↶ ' + change.name)
       continue
     }
-    const temp = path.join(dir, '.bridge-' + randomUUID())
-    const stat = fs.statfsSync(dir)
+    const stagedFile = path.join(destinationDir, '.bridge-' + randomUUID())
+    const stat = fs.statfsSync(destinationDir)
     check(stat.bavail * stat.bsize >= change.size + 16777216, 'SPACE')
-    const fd = fs.openSync(temp, 'wx', 0o600)
-    let moved
+    const fileHandle = fs.openSync(stagedFile, 'wx', 0o600)
+    let recoveryRecord
     try {
       try {
         for (let offset = 0; offset < change.size; offset += protocol.chunk) {
           const block = await peer.call(pin, 'block', { share, name: change.name, offset }, true)
           assertShareUnchanged(peer, pin, shareConfig)
           check(block.length === Math.min(protocol.chunk, change.size - offset), 'INTEGRITY')
-          check(fs.writeSync(fd, block) === block.length, 'SPACE')
+          check(fs.writeSync(fileHandle, block) === block.length, 'SPACE')
         }
-        fs.fsyncSync(fd)
+        fs.fsyncSync(fileHandle)
       } finally {
-        fs.closeSync(fd)
+        fs.closeSync(fileHandle)
       }
-      check((await hashFile(temp)) === change.sha, 'INTEGRITY')
+      check((await hashFile(stagedFile)) === change.sha, 'INTEGRITY')
       assertShareUnchanged(peer, pin, shareConfig)
       if (change.op === 'replace') {
         statRegularFile(destination)
         check((await hashFile(destination)) === change.old, 'CONFLICT')
         assertShareUnchanged(peer, pin, shareConfig)
-        moved = beginRecovery(peer, shareConfig, change, destination, temp)
+        recoveryRecord = beginRecovery(peer, shareConfig, change, destination, stagedFile)
       }
-      const target = availablePath(dir, path.basename(destination))
+      const target = availablePath(destinationDir, path.basename(destination))
       check(change.op === 'conflict' || target === destination, 'CONFLICT')
-      fs.linkSync(temp, target)
+      fs.linkSync(stagedFile, target)
       if (change.op === 'conflict') {
         const copy = path.relative(shareConfig.dir, target).split(path.sep).join('/')
         peer.setting(conflictKey(shareConfig, copy), change.sha)
@@ -313,84 +340,85 @@ async function applyChanges(peer, pin, shareConfig, plan, decisions) {
           JSON.stringify({ copy, old: change.old, sha: change.sha }),
         )
       } else saveCommonHash(peer, pin, change.name, change.sha)
-      fs.unlinkSync(temp)
-      if (moved) finishRecovery(peer, moved)
+      fs.unlinkSync(stagedFile)
+      if (recoveryRecord) finishRecovery(peer, recoveryRecord)
       items.push((change.op === 'conflict' ? '≠ ' : '✓ ') + path.relative(shareConfig.dir, target))
-    } catch (err) {
-      if (moved && !fs.existsSync(destination)) {
-        const backup = path.join(dir, moved.backup)
+    } catch (error) {
+      if (recoveryRecord && !fs.existsSync(destination)) {
+        const backup = path.join(destinationDir, recoveryRecord.backup)
         if (fs.existsSync(backup)) {
           fs.linkSync(backup, destination)
           fs.unlinkSync(backup)
         }
       }
-      throw err
+      throw error
     } finally {
-      if (fs.existsSync(temp) && !fs.lstatSync(temp).isSymbolicLink()) fs.unlinkSync(temp)
+      if (fs.existsSync(stagedFile) && !fs.lstatSync(stagedFile).isSymbolicLink())
+        fs.unlinkSync(stagedFile)
     }
   }
   return { items }
 }
 // Advertise a revision in hello so idle peers can skip scanning unchanged folders.
 export function watchShare(peer, pin) {
-  const old = peer.watches.get(pin)
-  old?.watcher?.close()
+  const previousWatch = peer.watches.get(pin)
+  previousWatch?.watcher?.close()
   peer.watches.delete(pin)
   reviewedPlans.delete(peer)
   const shareConfig = shareState(peer, pin)
   if (!shareConfig || shareConfig.paused) return
-  const state = { rev: randomUUID(), checked: 0, count: null }
-  peer.watches.set(pin, state)
-  const invalidate = () => {
-    state.rev = randomUUID()
-    state.checked = 0
-    state.count = null
+  const watch = { rev: randomUUID(), checked: 0, count: null }
+  peer.watches.set(pin, watch)
+  const invalidateScan = () => {
+    watch.rev = randomUUID()
+    watch.checked = 0
+    watch.count = null
   }
   try {
     requireActiveShare(peer, pin)
-    state.watcher = fs.watch(shareConfig.dir, { recursive: true, persistent: false }, (_, name) => {
-      if (!name || !path.basename(name).startsWith('.bridge-')) invalidate()
+    watch.watcher = fs.watch(shareConfig.dir, { recursive: true, persistent: false }, (_, name) => {
+      if (!name || !path.basename(name).startsWith('.bridge-')) invalidateScan()
     })
-    state.watcher.on('error', () => {
-      state.watcher?.close()
-      state.watcher = null
-      invalidate()
+    watch.watcher.on('error', () => {
+      watch.watcher?.close()
+      watch.watcher = null
+      invalidateScan()
     })
   } catch {
-    state.watcher = null
+    watch.watcher = null
   }
 }
 export function changeToken(peer, pin) {
-  const state = peer.watches.get(pin)
-  if (!state) return
+  const watch = peer.watches.get(pin)
+  if (!watch) return
   const shareConfig = shareState(peer, pin)
-  if (shareConfig && shareConfig.mode !== 'receive' && !shareConfig.paused) return state.rev
+  if (shareConfig && shareConfig.mode !== 'receive' && !shareConfig.paused) return watch.rev
 }
-export async function reconcileShare(peer, pin, remote) {
-  const state = peer.watches.get(pin)
-  if (!state || state.busy || busyPeers.has(peer)) return
-  if (typeof remote !== 'string' || remote.length !== 36) {
-    state.count = null
-    state.checked = 0
+export async function reconcileShare(peer, pin, remoteRevision) {
+  const watch = peer.watches.get(pin)
+  if (!watch || watch.busy || busyPeers.has(peer)) return
+  if (typeof remoteRevision !== 'string' || remoteRevision.length !== 36) {
+    watch.count = null
+    watch.checked = 0
     return
   }
-  if (state.remote === remote && Date.now() - state.checked < 120000) return
-  const rev = state.rev
-  state.busy = true
+  if (watch.remote === remoteRevision && Date.now() - watch.checked < 120000) return
+  const localRevision = watch.rev
+  watch.busy = true
   try {
     const shareConfig = requireActiveShare(peer, pin)
     if (shareConfig.mode === 'source') return
     const plan = await planChanges(peer, pin, shareConfig, false)
-    if (rev === state.rev) {
-      state.count = plan.rows.length
-      state.checked = Date.now()
-      state.remote = remote
+    if (localRevision === watch.rev) {
+      watch.count = plan.rows.length
+      watch.checked = Date.now()
+      watch.remote = remoteRevision
     }
   } catch {
-    state.count = null
-    state.checked = 0
+    watch.count = null
+    watch.checked = 0
   } finally {
-    state.busy = false
+    watch.busy = false
   }
 }
 export function shareState(peer, pin) {
@@ -402,7 +430,7 @@ export async function manageShare(
   {
     pin,
     folder,
-    op,
+    op: operation,
     mode = 'both',
     exclude = [],
     allowRemove = false,
@@ -414,23 +442,23 @@ export async function manageShare(
   reviewedPlans.delete(peer)
   peer.peer(pin, 'folder')
   const previous = shareState(peer, pin)
-  if (op === 'reject') return { items: [] }
-  if (op === 'pause' || op === 'resume') {
+  if (operation === 'reject') return { items: [] }
+  if (operation === 'pause' || operation === 'resume') {
     check(previous, 'DENIED')
-    previous.paused = op === 'pause'
+    previous.paused = operation === 'pause'
     peer.setting('syncConfig:' + pin, JSON.stringify(previous))
     watchShare(peer, pin)
     return { items: [previous.paused ? 'Ⅱ' : '▶'] }
   }
   check(!busyPeers.has(peer), 'BUSY')
-  if (op === 'select') {
+  if (operation === 'select') {
     check(path.isAbsolute(folder) && path.parse(folder).root !== path.resolve(folder))
-    const dir = validateLocalPath(folder, true)
-    for (const [a, b] of [
-      [dir, peer.dir],
-      [peer.dir, dir],
+    const sharedDir = validateLocalPath(folder, true)
+    for (const [baseDir, otherDir] of [
+      [sharedDir, peer.dir],
+      [peer.dir, sharedDir],
     ]) {
-      const relativePath = path.relative(a, b)
+      const relativePath = path.relative(baseDir, otherDir)
       check(
         relativePath === '..' ||
           relativePath.startsWith('..' + path.sep) ||
@@ -443,35 +471,37 @@ export async function manageShare(
         Array.isArray(exclude) &&
         exclude.length <= 64,
     )
-    const stat = fs.statSync(dir, { bigint: true })
-    const next = {
-      dir,
+    const stat = fs.statSync(sharedDir, { bigint: true })
+    const nextConfig = {
+      dir: sharedDir,
       mode,
-      exclude: exclude.map((x) => filenameKey(validateFileName(x))),
+      exclude: exclude.map((excludedName) => filenameKey(validateFileName(excludedName))),
       ino: String(stat.ino),
       dev: String(stat.dev),
       paused: false,
     }
     if (
       previous &&
-      Object.keys(next).every((k) => JSON.stringify(previous[k]) === JSON.stringify(next[k]))
+      Object.keys(nextConfig).every(
+        (field) => JSON.stringify(previous[field]) === JSON.stringify(nextConfig[field]),
+      )
     )
-      return { items: ['✓ ' + dir] }
+      return { items: ['✓ ' + sharedDir] }
     peer.run('DELETE FROM sync WHERE pair=?', pin)
-    peer.setting('syncConfig:' + pin, JSON.stringify({ ...next, rev: randomUUID() }))
+    peer.setting('syncConfig:' + pin, JSON.stringify({ ...nextConfig, rev: randomUUID() }))
     watchShare(peer, pin)
-    return { items: ['✓ ' + dir] }
+    return { items: ['✓ ' + sharedDir] }
   }
   const shareConfig = requireActiveShare(peer, pin)
   check(path.resolve(folder) === shareConfig.dir, 'DENIED')
-  if (op === 'undo') return restoreBackup(peer, { folder: shareConfig.dir })
-  check(op === 'preview' || op === 'apply')
+  if (operation === 'undo') return restoreBackup(peer, { folder: shareConfig.dir })
+  check(operation === 'preview' || operation === 'apply')
   busyPeers.add(peer)
   try {
-    if (op === 'apply') check(approval, 'CONFLICT')
+    if (operation === 'apply') check(approval, 'CONFLICT')
     const plan = await planChanges(peer, pin, shareConfig, allowRemove)
     const snapshot = hashBytes(JSON.stringify(plan))
-    if (op === 'preview') {
+    if (operation === 'preview') {
       reviewedPlans.set(peer, snapshot)
       return {
         items: plan.rows.length
@@ -508,48 +538,49 @@ export function checkFolderProposal(peer, pin, proposal) {
   check(parts.at(-1) === proposal.name && isIncluded(share, proposal.relative), 'DENIED')
   return share
 }
-export async function importFolderProposal(peer, id) {
+export async function importFolderProposal(peer, transferId) {
   check(!busyPeers.has(peer), 'BUSY')
   busyPeers.add(peer)
   try {
-    const job = peer.job(id, null, 'in')
-    const info = JSON.parse(peer.setting('proposal:' + id) || 'null')
-    check(job.status === 'done' && info && !info.applied, 'CONFLICT')
-    const config = checkFolderProposal(peer, job.pin, { ...info, ...job })
+    const job = peer.job(transferId, null, 'in')
+    const proposal = JSON.parse(peer.setting('proposal:' + transferId) || 'null')
+    check(job.status === 'done' && proposal && !proposal.applied, 'CONFLICT')
+    const config = checkFolderProposal(peer, job.pin, { ...proposal, ...job })
     check(path.dirname(job.file) === peer.inbox, 'DENIED')
     statRegularFile(job.file)
     check((await hashFile(job.file)) === job.sha, 'INTEGRITY')
     assertShareUnchanged(peer, job.pin, config)
-    const destination = resolveFile(config, info.relative, true)
-    const dir = path.dirname(destination)
-    const start = path.parse(destination)
+    const destination = resolveFile(config, proposal.relative, true)
+    const destinationDir = path.dirname(destination)
+    const destinationParts = path.parse(destination)
     const candidates = fs
-      .readdirSync(dir)
+      .readdirSync(destinationDir)
       .filter(
         (name) =>
-          name === start.base ||
-          (name.startsWith(start.name + ' (') && name.endsWith(')' + start.ext)),
+          name === destinationParts.base ||
+          (name.startsWith(destinationParts.name + ' (') &&
+            name.endsWith(')' + destinationParts.ext)),
       )
     for (const name of candidates) {
-      const file = path.join(dir, name)
+      const file = path.join(destinationDir, name)
       statRegularFile(file)
       if ((await hashFile(file)) === job.sha) {
         assertShareUnchanged(peer, job.pin, config)
-        peer.setting('proposal:' + id, JSON.stringify({ ...info, applied: true }))
+        peer.setting('proposal:' + transferId, JSON.stringify({ ...proposal, applied: true }))
         return { name }
       }
     }
-    const temp = path.join(dir, '.bridge-' + randomUUID())
-    fs.copyFileSync(job.file, temp, fs.constants.COPYFILE_EXCL)
+    const stagedFile = path.join(destinationDir, '.bridge-' + randomUUID())
+    fs.copyFileSync(job.file, stagedFile, fs.constants.COPYFILE_EXCL)
     try {
-      check((await hashFile(temp)) === job.sha, 'INTEGRITY')
+      check((await hashFile(stagedFile)) === job.sha, 'INTEGRITY')
       assertShareUnchanged(peer, job.pin, config)
-      const output = availablePath(dir, start.base)
-      fs.linkSync(temp, output)
-      peer.setting('proposal:' + id, JSON.stringify({ ...info, applied: true }))
+      const output = availablePath(destinationDir, destinationParts.base)
+      fs.linkSync(stagedFile, output)
+      peer.setting('proposal:' + transferId, JSON.stringify({ ...proposal, applied: true }))
       return { name: path.basename(output) }
     } finally {
-      if (fs.existsSync(temp)) fs.unlinkSync(validateLocalPath(temp))
+      if (fs.existsSync(stagedFile)) fs.unlinkSync(validateLocalPath(stagedFile))
     }
   } finally {
     busyPeers.delete(peer)

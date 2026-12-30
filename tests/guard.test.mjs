@@ -23,7 +23,7 @@ test('version mismatch, null, malformed JSON and shared protocol fixture', () =>
   assert.equal(decodeMessage(JSON.stringify(sample)).v, 1)
 })
 test('Windows device names, alternate streams, path traversal and bidi', () => {
-  for (const n of [
+  for (const fileName of [
     '',
     'NUL',
     'COM2.txt',
@@ -40,10 +40,15 @@ test('Windows device names, alternate streams, path traversal and bidi', () => {
     'C:\\Users\\file',
     '.bridge-part',
   ])
-    assert.throws(() => validateFileName(n))
+    assert.throws(() => validateFileName(fileName))
   assert.equal(validateFileName('Ölçü 📑.pdf'), sample.name)
   assert.equal(validateOffer(sample).sha, hashBytes(''))
-  for (const patch of [{ id: 'invalid' }, { sha: '0' }, { size: -1 }, { size: protocol.maxFile + 1 }])
+  for (const patch of [
+    { id: 'invalid' },
+    { sha: '0' },
+    { size: -1 },
+    { size: protocol.maxFile + 1 },
+  ])
     assert.throws(() => validateOffer({ ...sample, ...patch }))
 })
 test('URL retains queries and fragments, blocks non-web schemes and credentials', () => {
@@ -65,8 +70,8 @@ test('URL retains queries and fragments, blocks non-web schemes and credentials'
     assert.throws(() => parseWebLink(url))
   assert.throws(() => endpoint({ host: '8.8.8.8', port: 443, pin: hashBytes('') }))
 })
-test('normalization collision, junction and migration persistence', (t) => {
-  const root = workspace(t)
+test('normalization collision, junction and migration persistence', (context) => {
+  const root = workspace(context)
   const target = path.join(root, 'target')
   fs.mkdirSync(target)
   fs.writeFileSync(path.join(target, 'é.pdf'), '1')
@@ -74,11 +79,11 @@ test('normalization collision, junction and migration persistence', (t) => {
   const link = path.join(root, 'link')
   fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
   assert.throws(() => validateLocalPath(link, true))
-  const a = new TransferStore(root)
-  a.addPeer({ pin: hashBytes('a'), name: 'İzin' })
-  a.db.close()
-  const b = new TransferStore(root)
-  assert.equal(b.peer(hashBytes('a')).name, 'İzin')
-  assert.equal(b.one('PRAGMA user_version').user_version, 1)
-  b.db.close()
+  const initialStore = new TransferStore(root)
+  initialStore.addPeer({ pin: hashBytes('a'), name: 'İzin' })
+  initialStore.db.close()
+  const reopenedStore = new TransferStore(root)
+  assert.equal(reopenedStore.peer(hashBytes('a')).name, 'İzin')
+  assert.equal(reopenedStore.one('PRAGMA user_version').user_version, 1)
+  reopenedStore.db.close()
 })

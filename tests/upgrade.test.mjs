@@ -13,8 +13,8 @@ import { recoveryList, restoreBackup } from '../crates/core/recovery.mjs'
 import { hashBytes, protocol } from '../crates/core/guard.mjs'
 import { validateClipboard, clipboardBounds } from '../crates/core/clipboard.mjs'
 
-test('B11-04 independent byte and pixel ceilings and a real PNG', (t) => {
-  const folder = workspace(t)
+test('B11-04 independent byte and pixel ceilings and a real PNG', (context) => {
+  const folder = workspace(context)
   clipboardBounds(20971520, 1, 1)
   assert.throws(() => clipboardBounds(20971521, 1, 1), /TOO_LARGE/)
   clipboardBounds(1, 6000, 6000)
@@ -35,48 +35,51 @@ const hasReference =
   spawnSync('git', ['cat-file', '-e', oldRevision + '^{commit}'], { windowsHide: true }).status ===
     0
 
-test('001.sql fixture keeps legacy undo, permissions and partial transfer during upgrade', (t) => {
+test('001.sql fixture keeps legacy undo, permissions and partial transfer during upgrade', (context) => {
   if (!hasReference)
-    t.diagnostic(
+    context.diagnostic(
       'Reference commit unavailable. Only the 001.sql fixture ran, no mixed-version TLS test.',
     )
-  const root = workspace(t)
-  const dir = path.join(root, 'files')
-  fs.mkdirSync(dir)
-  const { dev, ino } = fs.statSync(dir, { bigint: true })
-  const backup = path.join(dir, '.bridge-undo-' + randomUUID())
+  const root = workspace(context)
+  const filesDir = path.join(root, 'files')
+  fs.mkdirSync(filesDir)
+  const { dev, ino } = fs.statSync(filesDir, { bigint: true })
+  const backup = path.join(filesDir, '.bridge-undo-' + randomUUID())
   const pin = 'a'.repeat(64),
-    id = randomUUID()
+    transferId = randomUUID()
   fs.writeFileSync(backup, 'old')
-  fs.writeFileSync(path.join(dir, 'test.txt'), 'current')
+  fs.writeFileSync(path.join(filesDir, 'test.txt'), 'current')
   const db = new DatabaseSync(path.join(root, 'bridge.sqlite'))
   try {
     db.exec(fs.readFileSync('crates/core/001.sql', 'utf8'))
     db.prepare('INSERT INTO peers VALUES (?,?,?,?,?)').run(pin, 'Fixture', null, null, '["file"]')
     const settings = db.prepare('INSERT INTO settings VALUES (?,?)')
-    settings.run('syncConfig:' + pin, JSON.stringify({ dir, dev: String(dev), ino: String(ino) }))
+    settings.run(
+      'syncConfig:' + pin,
+      JSON.stringify({ dir: filesDir, dev: String(dev), ino: String(ino) }),
+    )
     settings.run('undo:' + pin, JSON.stringify([{ name: 'test.txt', backup }]))
     db.prepare(
       "INSERT INTO jobs VALUES (?,?,'in','file','bytes.bin',4,?,NULL,2,'receiving',NULL,1)",
-    ).run(id, pin, hashBytes('data'))
+    ).run(transferId, pin, hashBytes('data'))
   } finally {
     db.close()
   }
   const store = new TransferStore(root)
   try {
     assert.deepEqual(store.peer(pin).permissions, ['file'])
-    assert.equal(store.job(id).offset, 2)
+    assert.equal(store.job(transferId).offset, 2)
     const rows = recoveryList(store)
     assert.equal(rows.length, 1)
     restoreBackup(store, { id: rows[0].id })
-    assert.equal(fs.readFileSync(path.join(dir, 'test.txt'), 'utf8'), 'current')
-    assert.equal(fs.readFileSync(path.join(dir, 'test (1).txt'), 'utf8'), 'old')
+    assert.equal(fs.readFileSync(path.join(filesDir, 'test.txt'), 'utf8'), 'current')
+    assert.equal(fs.readFileSync(path.join(filesDir, 'test (1).txt'), 'utf8'), 'old')
     assert.ok(fs.statSync(path.join(root, 'before-1.1.sqlite')).size > 0)
   } finally {
     store.db.close()
   }
 })
-function materialize(root) {
+function loadLegacyModules(root) {
   const options = { windowsHide: true }
   const list = execFileSync(
     'git',
@@ -86,7 +89,7 @@ function materialize(root) {
     .toString()
     .trim()
     .split(/\r?\n/)
-  for (const name of list.filter((n) => /\.(mjs|json|sql|ps1)$/.test(n))) {
+  for (const name of list.filter((fileName) => /\.(mjs|json|sql|ps1)$/.test(fileName))) {
     const output = path.join(root, name)
     fs.mkdirSync(path.dirname(output), { recursive: true })
     fs.writeFileSync(output, execFileSync('git', ['show', oldRevision + ':' + name], options))
@@ -94,61 +97,69 @@ function materialize(root) {
   return import(pathToFileURL(path.join(root, 'crates/transport/peer.mjs')))
 }
 if (hasReference)
-  test('1.0 ↔ 1.1 mixed peers, WAL snapshot, pending bytes, undo and two restarts', async (t) => {
+  test('1.0 ↔ 1.1 mixed peers, WAL snapshot, pending bytes, undo and two restarts', async (context) => {
     let cleanup
     const root = workspace({
-      after: (fn) => {
-        cleanup = fn
+      after: (cleanupWorkspace) => {
+        cleanup = cleanupWorkspace
       },
     })
-    const { BridgePeer: Legacy } = await materialize(root)
+    const { BridgePeer: LegacyPeer } = await loadLegacyModules(root)
     const profile = path.join(root, 'old'),
       data = path.join(root, 'folder')
     const { manageShare } = await import(pathToFileURL(path.join(root, 'crates/core/sync.mjs')))
-    const a = await new BridgePeer(path.join(root, 'new'), 'One').open()
-    let b = await new Legacy(profile, 'Two').open()
-    t.after(() => {
-      a.close()
-      b?.close()
+    const currentPeer = await new BridgePeer(path.join(root, 'new'), 'One').open()
+    let legacyPeer = await new LegacyPeer(profile, 'Two').open()
+    context.after(() => {
+      currentPeer.close()
+      legacyPeer?.close()
       cleanup()
     })
-    const ap = a.keys.pin,
-      bp = b.keys.pin
-    a.addPeer(b.invite())
-    b.addPeer(a.invite())
+    const currentPin = currentPeer.keys.pin,
+      legacyPin = legacyPeer.keys.pin
+    currentPeer.addPeer(legacyPeer.invite())
+    legacyPeer.addPeer(currentPeer.invite())
     const source = path.join(root, 'source')
     fs.mkdirSync(data)
     fs.mkdirSync(source)
-    for (const [p, pin, folder] of [
-      [a, bp, source],
-      [b, ap, data],
+    for (const [peer, pin, folder] of [
+      [currentPeer, legacyPin, source],
+      [legacyPeer, currentPin, data],
     ]) {
-      p.permissions(pin, ['file', 'folder'])
-      await manageShare(p, { pin, folder, op: 'select' })
+      peer.permissions(pin, ['file', 'folder'])
+      await manageShare(peer, { pin, folder, op: 'select' })
     }
     for (const version of ['v1', 'v2']) {
       fs.writeFileSync(path.join(source, 'old.txt'), version)
-      for (const op of ['preview', 'apply']) await manageShare(b, { pin: ap, folder: data, op })
+      for (const operation of ['preview', 'apply'])
+        await manageShare(legacyPeer, { pin: currentPin, folder: data, op: operation })
     }
     fs.writeFileSync(path.join(data, 'old.txt'), 'local edit')
-    b.setting('tray', '1')
+    legacyPeer.setting('tray', '1')
     const bytes = randomBytes(protocol.chunk * 2 + 17),
       file = path.join(root, 'out.bin')
     fs.writeFileSync(file, bytes)
-    for (const [from, to] of [
-      [a, b],
-      [b, a],
+    for (const [sender, receiver] of [
+      [currentPeer, legacyPeer],
+      [legacyPeer, currentPeer],
     ]) {
       for (const interrupt of [false, true, true, true]) {
-        const id = await from.queue(to.keys.pin, file)
-        assert.equal((await from.send(id)).status, 'pending')
-        to.control(id, 'accept')
+        const transferId = await sender.queue(receiver.keys.pin, file)
+        assert.equal((await sender.send(transferId)).status, 'pending')
+        receiver.control(transferId, 'accept')
         if (interrupt)
-          await from.call(to.keys.pin, 'chunk/' + id + '/0', bytes.subarray(0, protocol.chunk))
-        const result = await from.send(id)
+          await sender.call(
+            receiver.keys.pin,
+            'chunk/' + transferId + '/0',
+            bytes.subarray(0, protocol.chunk),
+          )
+        const result = await sender.send(transferId)
         assert.equal(result.sent, bytes.length - (interrupt ? protocol.chunk : 0))
-        assert.deepEqual(fs.readFileSync(to.job(id).file), bytes)
-        assert.equal((await from.call(to.keys.pin, 'offer', from.job(id))).status, 'done')
+        assert.deepEqual(fs.readFileSync(receiver.job(transferId).file), bytes)
+        assert.equal(
+          (await sender.call(receiver.keys.pin, 'offer', sender.job(transferId))).status,
+          'done',
+        )
       }
     }
     const pending = {
@@ -158,49 +169,53 @@ if (hasReference)
       sha: hashBytes(bytes),
       name: 'unfinished.bin',
     }
-    b.incoming(ap, pending)
-    b.control(pending.id, 'accept')
-    await a.call(bp, 'chunk/' + pending.id + '/0', bytes.subarray(0, protocol.chunk))
-    b.close()
-    b = null
-    for (let n = 0; n < 2; n++) {
-      b = await new BridgePeer(profile, 'Two').open()
-      assert.equal(b.keys.pin, bp)
-      assert.equal(b.setting('tray'), '1')
-      assert.deepEqual(b.peer(ap).permissions, ['file', 'folder'])
-      assert.equal(b.job(pending.id).offset, protocol.chunk)
-      assert.equal(recoveryList(b).length, 1)
-      assert.equal(b.all("SELECT * FROM jobs WHERE status='done'").length, 8)
-      if (!n) {
-        b.close()
-        b = null
+    legacyPeer.incoming(currentPin, pending)
+    legacyPeer.control(pending.id, 'accept')
+    await currentPeer.call(
+      legacyPin,
+      'chunk/' + pending.id + '/0',
+      bytes.subarray(0, protocol.chunk),
+    )
+    legacyPeer.close()
+    legacyPeer = null
+    for (let restart = 0; restart < 2; restart++) {
+      legacyPeer = await new BridgePeer(profile, 'Two').open()
+      assert.equal(legacyPeer.keys.pin, legacyPin)
+      assert.equal(legacyPeer.setting('tray'), '1')
+      assert.deepEqual(legacyPeer.peer(currentPin).permissions, ['file', 'folder'])
+      assert.equal(legacyPeer.job(pending.id).offset, protocol.chunk)
+      assert.equal(recoveryList(legacyPeer).length, 1)
+      assert.equal(legacyPeer.all("SELECT * FROM jobs WHERE status='done'").length, 8)
+      if (!restart) {
+        legacyPeer.close()
+        legacyPeer = null
       }
     }
     const rollback = path.join(root, 'rollback')
     fs.mkdirSync(rollback)
     fs.copyFileSync(path.join(profile, 'before-1.1.sqlite'), path.join(rollback, 'bridge.sqlite'))
     fs.copyFileSync(path.join(profile, 'identity.json'), path.join(rollback, 'identity.json'))
-    const old = await new Legacy(rollback, 'Two').open()
+    const old = await new LegacyPeer(rollback, 'Two').open()
     try {
-      assert.equal(old.keys.pin, bp)
+      assert.equal(old.keys.pin, legacyPin)
       assert.equal(old.job(pending.id).offset, protocol.chunk)
       assert.equal(old.setting('tray'), '1')
-      assert.deepEqual(old.peer(ap).permissions, ['file', 'folder'])
-      assert.equal(JSON.parse(old.setting('undo:' + ap)).length, 1)
+      assert.deepEqual(old.peer(currentPin).permissions, ['file', 'folder'])
+      assert.equal(JSON.parse(old.setting('undo:' + currentPin)).length, 1)
     } finally {
       old.close()
     }
-    await a.refreshAddress(bp, b.invite())
-    const end = await a.call(
-      bp,
+    await currentPeer.refreshAddress(legacyPin, legacyPeer.invite())
+    const end = await currentPeer.call(
+      legacyPin,
       'chunk/' + pending.id + '/' + protocol.chunk,
       bytes.subarray(protocol.chunk),
     )
     assert.equal(end.status, 'done')
-    assert.deepEqual(fs.readFileSync(b.job(pending.id).file), bytes)
-    b.forget(ap)
-    restoreBackup(b, { id: recoveryList(b)[0].id })
+    assert.deepEqual(fs.readFileSync(legacyPeer.job(pending.id).file), bytes)
+    legacyPeer.forget(currentPin)
+    restoreBackup(legacyPeer, { id: recoveryList(legacyPeer)[0].id })
     assert.equal(fs.readFileSync(path.join(data, 'old (1).txt'), 'utf8'), 'v1')
     assert.equal(fs.readFileSync(path.join(data, 'old.txt'), 'utf8'), 'local edit')
-    assert.throws(() => b.peer(ap), /DENIED/)
+    assert.throws(() => legacyPeer.peer(currentPin), /DENIED/)
   })
