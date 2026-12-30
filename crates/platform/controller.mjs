@@ -1,0 +1,158 @@
+import { spawn, execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
+import { check, isTransferId } from '../core/guard.mjs'
+const run = promisify(execFile)
+const sessions = new WeakMap()
+const recentCommands = new WeakMap()
+const helperPath = (name) => fileURLToPath(new URL(name, import.meta.url))
+const media = { toggle: 'playpause', next: 'next track', previous: 'previous track' }
+const audioOps = ['louder', 'quieter', 'mute', 'volume']
+const slides = {
+  start: 'start front document',
+  next: 'show next',
+  previous: 'show previous',
+  exit: 'stop front document',
+}
+export async function controlPlayback(mode, op) {
+  check(
+    (mode === 'media'
+      ? ['toggle', 'next', 'previous', 'status', 'forward', 'rewind', ...audioOps]
+      : ['start', 'next', 'previous', 'exit', 'black']
+    ).includes(op),
+  )
+  if (process.platform === 'win32') {
+    if (mode === 'media' && audioOps.includes(op)) {
+      const result = await run(helperPath('Volume.exe'), [op], { windowsHide: true, timeout: 3000 })
+      return JSON.parse(result.stdout)
+    }
+    const { stdout } = await run(
+      'powershell.exe',
+      ['-NonInteractive', '-NoProfile', '-File', helperPath('media.ps1'), mode, op],
+      { windowsHide: true, timeout: 7000 },
+    )
+    return JSON.parse(stdout.replace(/^\uFEFF/, ''))
+  }
+  check(process.platform === 'darwin', 'UNAVAILABLE')
+  if (mode === 'media' && audioOps.includes(op)) {
+    const action = {
+      mute: 'set volume output muted not (output muted of (get volume settings))',
+      volume: '',
+      louder: 'set volume output volume ((output volume of (get volume settings)) + 5)',
+      quieter: 'set volume output volume ((output volume of (get volume settings)) - 5)',
+    }[op]
+    const reply = (
+      await run('/usr/bin/osascript', [
+        '-e',
+        action +
+          '\nreturn {output volume of (get volume settings),output muted of (get volume settings)}',
+      ])
+    ).stdout.split(',')
+    return { volume: Number(reply[0]), muted: reply[1].trim() === 'true' }
+  }
+  const app = mode === 'media' ? 'Music' : 'Keynote'
+  const cmd = mode === 'media' ? media[op] : slides[op]
+  check(cmd, 'UNAVAILABLE')
+  const script = `if application "${app}" is not running then error "unavailable"
+tell application "${app}"
+${mode === 'media' ? 'set targetName to name of current track' : 'if not frontmost then error "focus"\\nset targetName to name of front document'.replace('\\n', '\n')}
+${cmd}
+return targetName
+end tell`
+  return { name: (await run('/usr/bin/osascript', ['-e', script], { timeout: 4500 })).stdout.trim() }
+}
+export function stop(peer, pin) {
+  const session = sessions.get(peer)
+  if (!session || (pin && pin !== session.pin)) return
+  sessions.delete(peer)
+  clearTimeout(session.timeout)
+  peer.controlState = null
+  session.child?.stdin.end('stop\n')
+  for (const cb of session.waiting) cb('closed')
+}
+function expireSession(p, s, ms) {
+  clearTimeout(s.timeout)
+  s.timeout = setTimeout(() => stop(p), ms)
+}
+export function respondToControlRequest(peer, id, accept) {
+  const s = sessions.get(peer)
+  check(s && s.id === id && !s.child, 'EXPIRED')
+  if (!accept) return stop(peer)
+  peer.peer(s.pin, 'input')
+  const child = (s.child = spawn(helperPath('Controller.exe'), [s.name], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: false,
+  }))
+  const close = () => {
+    if (sessions.get(peer) === s) stop(peer)
+  }
+  child.on('error', close)
+  child.on('exit', close)
+  child.stdin.on('error', close)
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    if (sessions.get(peer) !== s) return
+    if (line === 'ready') {
+      peer.controlState.status = 'active'
+      expireSession(peer, s, 3200)
+    } else s.waiting.shift()?.(line)
+  })
+}
+export async function handleRemoteCommand(peer, pin, mode, command) {
+  const p = peer.peer(pin, mode)
+  check(
+    isTransferId(command.id) && Number.isFinite(command.at) && Math.abs(Date.now() - command.at) < 3000,
+    'EXPIRED',
+  )
+  const cache = recentCommands.get(peer) || new Map()
+  recentCommands.set(peer, cache)
+  for (const [id, at] of cache) if (at < Date.now() - 6000) cache.delete(id)
+  check(cache.size < 400 && !cache.has(command.id), 'CONFLICT')
+  cache.set(command.id, Date.now())
+  if (mode !== 'input') return controlPlayback(mode, command.op)
+  check(process.platform === 'win32', 'UNAVAILABLE')
+  const s = sessions.get(peer)
+  if (command.op === 'request') {
+    check(!s, 'BUSY')
+    const state = { pin, id: command.id, name: p.name, waiting: [], last: Date.now() }
+    sessions.set(peer, state)
+    expireSession(peer, state, 30000)
+    peer.controlState = { pin, id: command.id, name: p.name, status: 'pending' }
+    return { status: 'pending' }
+  }
+  check(s && pin === s.pin && command.session === s.id, 'DENIED')
+  if (command.op === 'stop') {
+    stop(peer, pin)
+    return { status: 'ended' }
+  }
+  if (command.op === 'heartbeat' && peer.controlState.status === 'pending') return { status: 'pending' }
+  check(peer.controlState.status === 'active' && s.child && s.waiting.length < 4, 'DENIED')
+  check(['heartbeat', 'tap', 'right', 'move', 'down', 'up', 'text', 'scroll'].includes(command.op))
+  let line = command.op
+  const delta = (x) => {
+    check(Number.isInteger(x) && Math.abs(x) <= 500)
+    return x
+  }
+  if (command.op === 'move') line += ' ' + delta(command.x) + ' ' + delta(command.y)
+  if (command.op === 'scroll') line += ' ' + delta(command.y)
+  if (command.op === 'text') {
+    check(
+      typeof command.text === 'string' &&
+        command.text.length <= 128 &&
+        !/[\x00-\x1f]/.test(command.text),
+    )
+    line += ' ' + Buffer.from(command.text).toString('base64')
+  }
+  if (command.op !== 'heartbeat') s.last = Date.now()
+  if (Date.now() - s.last > 60000) {
+    stop(peer)
+    throw Error('EXPIRED')
+  }
+  expireSession(peer, s, 3200)
+  const result = await new Promise((resolve) => {
+    s.waiting.push(resolve)
+    s.child.stdin.write(line + '\n')
+  })
+  check(result === 'ok', 'DENIED')
+  return { status: 'active' }
+}
