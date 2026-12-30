@@ -24,7 +24,7 @@ targets:
   Bridge:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Localization]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BRIDGE_PREFIX)
@@ -52,7 +52,7 @@ targets:
   BridgeShare:
     type: app-extension
     platform: iOS
-    sources: [Share]
+    sources: [Share, Localization]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BRIDGE_PREFIX).share

@@ -15,6 +15,14 @@ public struct Target:Codable,Identifiable,Equatable {
 public struct Offer:Codable,Identifiable {
     public let id:String, kind:String, name:String, sha:String, size:Int
 }
+public enum RemoteFailure: String, Error {
+    case focus = "FOCUS"
+    case noTarget = "NO_TARGET"
+    case unsupported = "UNSUPPORTED"
+    case busy = "BUSY"
+    case expired = "EXPIRED"
+}
+
 public struct Client {
     public let target:Target
     private let session:URLSession
@@ -52,11 +60,18 @@ public struct Client {
         request.setValue(binary == nil ? "application/json":"application/octet-stream", forHTTPHeaderField:"Content-Type")
         request.httpBody = try binary ?? JSONSerialization.data(withJSONObject:payload.merging(["v":1]){_,b in b})
         let (bytes,response) = try await session.bytes(for:request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {throw BridgeError.denied}
+        let success = (response as? HTTPURLResponse)?.statusCode == 200
         var result = Data()
         for try await byte in bytes {
-            guard result.count<262144 else { throw BridgeError.invalid }
+            guard result.count < (success ? 262144 : 4096) else { throw BridgeError.invalid }
             result.append(byte)
+        }
+        if !success {
+            if let payload = try? JSONSerialization.jsonObject(with:result) as? [String:Any],
+               let code = payload["error"] as? String, let failure = RemoteFailure(rawValue:code) {
+                throw failure
+            }
+            throw BridgeError.denied
         }
         return result
     }

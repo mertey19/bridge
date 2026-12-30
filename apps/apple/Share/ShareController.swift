@@ -9,10 +9,10 @@ final class ShareController:UIViewController {
     override func viewDidLoad(){
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        let file=UIButton(type:.system,primaryAction:UIAction(title:"Dosya olarak sıraya ekle"){[weak self] _ in self?.enqueue(false)})
-        let clip=UIButton(type:.system,primaryAction:UIAction(title:"Panoya gönderim için sıraya ekle"){[weak self] _ in self?.enqueue(true)})
-        let close=UIButton(type:.system,primaryAction:UIAction(title:"Kapat"){[weak self] _ in self?.extensionContext?.completeRequest(returningItems:nil)})
-        status.numberOfLines=0;status.text="Bridge’i açınca hedefi seçip gönder."
+        let file=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Dosya olarak sıraya ekle")){[weak self] _ in self?.enqueue(false)})
+        let clip=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Panoya gönderim için sıraya ekle")){[weak self] _ in self?.enqueue(true)})
+        let close=UIButton(type:.system,primaryAction:UIAction(title:String(localized:"Kapat")){[weak self] _ in self?.extensionContext?.completeRequest(returningItems:nil)})
+        status.numberOfLines=0;status.text=String(localized:"Bridge’i açınca hedefi seçip gönder.")
         direct.isHidden=true
         direct.addTarget(self,action:#selector(deliver),for:.touchUpInside)
         let stack=UIStackView(arrangedSubviews:[status,file,clip,direct,close])
@@ -23,11 +23,11 @@ final class ShareController:UIViewController {
     func enqueue(_ clip:Bool){
         guard let p=(extensionContext?.inputItems.first as? NSExtensionItem)?.attachments?.first else {return}
         func finish(_ url:URL?){DispatchQueue.main.async {
-            self.status.text=url == nil ? "Kaydedilemedi." : "Kuyrukta"
+            self.status.text=url == nil ? String(localized:"Kaydedilemedi.") : String(localized:"Kuyrukta")
             self.fileToSend=url
             self.destination=try? SharedQueue.lastDevice()
             self.direct.isHidden=self.destination == nil || url == nil
-            if let device=self.destination {self.direct.setTitle("Gönder → "+device.name,for:.normal)}
+            if let device=self.destination {self.direct.setTitle(String(localized:"Gönder")+" → "+device.name,for:.normal)}
         }}
         if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) && !p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier){
             p.loadItem(forTypeIdentifier:UTType.url.identifier,options:nil){item,_ in
@@ -54,7 +54,7 @@ final class ShareController:UIViewController {
         let dir=url.deletingLastPathComponent()
         let fields=dir.lastPathComponent.components(separatedBy:"_")
         guard fields.count==2 else {return}
-        direct.isEnabled=false;status.text="Onay bekleniyor"
+        direct.isEnabled=false;status.text=String(localized:"Onay bekleniyor")
         let transfer=Task {
             do {
                 guard try SharedQueue.lastDevice()==target else {throw BridgeError.identity}
@@ -62,8 +62,8 @@ final class ShareController:UIViewController {
                 defer {client.close()}
                 try await client.send(url,kind:fields[1],id:fields[0]){_ in}
                 try FileManager.default.removeItem(at:dir)
-                status.text="Teslim edildi";direct.isHidden=true
-            }catch {status.text="Kuyrukta · Bridge’i açıp sürdür."}
+                status.text=String(localized:"Teslim edildi");direct.isHidden=true
+            }catch {status.text=String(localized:"Kuyrukta · Bridge’i açıp sürdür.")}
             direct.isEnabled=true
         }
         Task {try? await Task.sleep(for:.seconds(16));transfer.cancel()}

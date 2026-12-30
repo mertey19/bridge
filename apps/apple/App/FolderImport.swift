@@ -120,17 +120,17 @@ struct FolderImport: View {
 
     private func refresh(approved: ImportPlan? = nil) {
         guard operation == nil, let data = UserDefaults.standard.data(forKey:key) else { return }
-        message = approved == nil ? "Karşılaştırılıyor…" : "Alınıyor…"
+        message = approved == nil ? String(localized:"Karşılaştırılıyor…") : String(localized:"Alınıyor…")
         operation = Task {
             defer { operation = nil }
             do {
                 let reviewed = try await FolderAccess.run(target:target,bookmark:data,approved:approved)
                 try Task.checkCancellation()
                 plan = reviewed
-                message = reviewed.changes.isEmpty ? "Değişiklik yok" : "Önizlemeyi kontrol et."
+                message = reviewed.changes.isEmpty ? String(localized:"Değişiklik yok") : String(localized:"Önizlemeyi kontrol et.")
             } catch {
                 plan = nil
-                message = Task.isCancelled ? "Durduruldu" : "Ağı ve klasör iznini kontrol et. Gerekirse klasörü yeniden seç."
+                message = Task.isCancelled ? String(localized:"Durduruldu") : String(localized:"Ağı ve klasör iznini kontrol et. Gerekirse klasörü yeniden seç.")
             }
         }
     }
@@ -144,7 +144,7 @@ struct FolderImport: View {
             if let plan, !plan.changes.isEmpty {
                 ForEach(plan.changes) { item in
                     Text(item.entry.name)
-                    if item.entry.name != item.destination { Text("Yeni kopya · " + item.destination).font(.caption) }
+                    if item.entry.name != item.destination { Text("Yeni kopya · \(item.destination)").font(.caption) }
                 }
                 Button("Değişiklikleri al") { refresh(approved:plan) }.disabled(operation != nil)
             }
@@ -152,7 +152,7 @@ struct FolderImport: View {
             Button("Klasör erişimini kaldır", role:.destructive) {
                 UserDefaults.standard.removeObject(forKey:key)
                 plan = nil
-                message = "Erişim kaldırıldı"
+                message = String(localized:"Erişim kaldırıldı")
             }.disabled(operation != nil)
         }.navigationTitle("Klasörden al")
         .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]) { result in
@@ -161,7 +161,7 @@ struct FolderImport: View {
                 UserDefaults.standard.set(data,forKey:key)
                 plan = nil
                 refresh()
-            } catch { message = "Klasör seçilemedi." }
+            } catch { message = String(localized:"Klasör seçilemedi.") }
         }
         .onAppear { refresh() }
         .onDisappear { operation?.cancel() }

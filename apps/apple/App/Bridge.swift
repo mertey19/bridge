@@ -25,7 +25,7 @@ import AVFoundation
     }
     func save(){
         try? SharedQueue.remember(target)
-        if let device=target {devices.removeAll{$0==device};devices.insert(device,at:0)}
+        if let device=target {devices.removeAll{$0.pin==device.pin};devices.insert(device,at:0)}
         UserDefaults.standard.set(try? JSONEncoder().encode(devices),forKey:"devices")
     }
     func reload(){queue=(try? SharedQueue.list()) ?? []}
@@ -35,14 +35,14 @@ import AVFoundation
         task=Task {
             defer {progress=nil;busy=false;reload()}
             do {try await operation()}
-            catch {status=Task.isCancelled ? "İptal edildi" : "İşlem başarısız. Ağı, izinleri ve hedefi kontrol et."}
+            catch {status=Task.isCancelled ? String(localized:"İptal edildi") : String(localized:"İşlem başarısız. Ağı, izinleri ve hedefi kontrol et.")}
         }
     }
     func connect(_ code:String){
         run {
-            self.status="Masaüstünde onay bekleniyor"
+            self.status=String(localized:"Masaüstünde onay bekleniyor")
             self.target=try await Client.pair(code,name:UIDevice.current.model)
-            self.save();self.status="Eşleştirildi"
+            self.save();self.status=String(localized:"Eşleştirildi")
         }
     }
     func client() throws -> Client {
@@ -56,7 +56,7 @@ import AVFoundation
             let dir=file.deletingLastPathComponent()
             let parts=dir.lastPathComponent.components(separatedBy:"_")
             guard parts.count==2,UUID(uuidString:parts[0]) != nil else {throw BridgeError.invalid}
-            self.status="Alıcı onayı bekleniyor"
+            self.status=String(localized:"Alıcı onayı bekleniyor")
             try await withTaskCancellationHandler {
                 try await client.send(file,kind:parts[1],id:parts[0]){ value in Task { @MainActor in self.progress=value } }
             } onCancel: {
@@ -67,13 +67,13 @@ import AVFoundation
                     }
                 }
             }
-            self.status="Teslim edildi";self.save()
+            self.status=String(localized:"Teslim edildi");self.save()
             try FileManager.default.removeItem(at:dir)
         }
     }
     func stage(_ url:URL,kind:String="file") throws {
         _ = try SharedQueue.add(url,kind:kind)
-        status="Kuyrukta";reload()
+        status=String(localized:"Kuyrukta");reload()
     }
     func data(_ bytes:Data,name:String,kind:String) throws {
         let url=URL.temporaryDirectory.appending(path:name)
@@ -84,29 +84,58 @@ import AVFoundation
 }
 struct HomeView:View {
     @StateObject var model=BridgeModel()
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var tab = 0
     @Environment(\.scenePhase) var scene
     @State var code="",text=""
     @State var picker=false,scanner=false,camera=false,qr=false
     @State var photo:PhotosPickerItem?
     @State var pages:[UIImage]=[]
-    @State var pageName="Belge"
+    @State var pageName=String(localized:"Belge")
     @State var quality=0.8
     @State var editing=false
     @State var receivedKind=""
     @State var receivedLink:URL?
     @Environment(\.openURL) var openURL
     var body:some View {
-        TabView {
-            NavigationStack {send.navigationTitle("Gönder")}.tabItem{Label("Gönder",systemImage:"paperplane")}
-            NavigationStack {RemoteControlView(model:model)}.tabItem{Label("Kumanda",systemImage:"hand.tap")}
-            NavigationStack {SystemMonitorView(model:model)}.tabItem{Label("İzle",systemImage:"gauge")}
-            NavigationStack {devices.navigationTitle("Cihazlar")}.tabItem{Label("Cihazlar",systemImage:"desktopcomputer")}
+        TabView(selection:$tab) {
+            Group {
+                if width == .regular && !model.devices.isEmpty {
+                    NavigationSplitView {
+                        List(model.devices) { device in
+                            Button {
+                                model.target = device
+                                model.save()
+                            } label: {
+                                HStack {
+                                    Label(device.name,systemImage:"desktopcomputer")
+                                    Spacer()
+                                    if device.pin == model.target?.pin {
+                                        Image(systemName:"checkmark.circle.fill")
+                                    }
+                                }.frame(minHeight:44)
+                            }.disabled(model.busy)
+                        }.navigationTitle("Cihazlar")
+                    } detail: {
+                        send.navigationTitle("Gönder")
+                    }
+                } else {
+                    NavigationStack {send.navigationTitle("Gönder")}
+                }
+            }.tabItem{Label("Gönder",systemImage:"paperplane")}.tag(0)
+            NavigationStack {RemoteControlView(model:model)}.tabItem{Label("Kumanda",systemImage:"hand.tap")}.tag(1)
+            NavigationStack {SystemMonitorView(model:model)}.tabItem{Label("İzle",systemImage:"gauge")}.tag(2)
+            NavigationStack {devices.navigationTitle("Cihazlar")}.tabItem{Label("Cihazlar",systemImage:"desktopcomputer")}.tag(3)
+        }.onChange(of:model.target?.pin) { _,_ in
+            model.pending = []
+            model.last = nil
+            receivedLink = nil
         }.onChange(of:scene){_,v in if v == .active {model.reload()}}
         .safeAreaInset(edge:.top){
             if !model.status.isEmpty || model.busy {
                 HStack{Text(model.status).font(.footnote);if let p=model.progress {ProgressView(value:p)}
                     if model.busy {Button("İptal"){model.task?.cancel()}}
-                    else {Button("Kapat"){model.status=""}}}.padding(8).background(.thinMaterial)
+                    else {Button(String(localized:"Kapat")){model.status=""}}}.padding(8).background(.thinMaterial)
             }
         }
     }
@@ -116,28 +145,72 @@ struct HomeView:View {
                 Button("QR tara"){qr=true}.disabled(!DataScannerViewController.isSupported || !DataScannerViewController.isAvailable)
                 TextField("Davet",text:$code,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("Bu cihazın parmak izi").font(.caption)
-                Text((try? Client.localPin()) ?? "Keychain kullanılamıyor").font(.caption.monospaced()).textSelection(.enabled)
+                Text((try? Client.localPin()) ?? String(localized:"Keychain kullanılamıyor")).font(.caption.monospaced()).textSelection(.enabled)
                 Button("Bağlan"){model.connect(code);code=""}.disabled(code.isEmpty || model.busy)
             }
             ForEach(model.devices){ device in
-                Button {model.target=device;model.save()} label:{VStack(alignment:.leading){Text(device.name);Text(device.pin).font(.caption2)}}
-                .swipeActions { Button("Unut",role:.destructive){UserDefaults.standard.removeObject(forKey:"folder."+device.pin);model.devices.removeAll{$0==device};model.target=model.devices.first;model.save()} }
+                Button {model.target=device;model.save();tab=0} label:{VStack(alignment:.leading){Text(device.name);Text(device.pin).font(.caption2)}}.disabled(model.busy)
+                .swipeActions { Button("Unut",role:.destructive){UserDefaults.standard.removeObject(forKey:"folder."+device.pin);model.devices.removeAll{$0==device};if model.target == device {model.target=model.devices.first};model.save()}.disabled(model.busy) }
             }
         }.sheet(isPresented:$qr){PairingScanner{code=$0;qr=false}}
     }
+    private func tile(_ title: LocalizedStringKey, icon: String, tint: Color) -> some View {
+        VStack(spacing:10) {
+            Image(systemName:icon).font(.title2).foregroundStyle(tint)
+                .frame(width:44,height:44).background(tint.opacity(0.12),in:Circle())
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+        }.frame(maxWidth:.infinity,minHeight:104).padding(6)
+            .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16))
+            .contentShape(Rectangle())
+    }
+    private var destination:some View {
+        HStack(spacing:14) {
+            Image(systemName:"desktopcomputer").font(.title2)
+                .frame(width:48,height:48).background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:14))
+            if model.devices.isEmpty {
+                Button {tab=3} label: {
+                    Label("İlk cihazını bağla",systemImage:"plus").frame(minHeight:44)
+                }
+            } else {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Gönderim hedefi").font(.caption).opacity(0.85)
+                    Menu {
+                        ForEach(model.devices) { device in
+                            Button {model.target=device;model.save()} label: {
+                                if device.pin == model.target?.pin {Label(device.name,systemImage:"checkmark")}
+                                else {Text(device.name)}
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(model.target?.name ?? "").font(.headline)
+                            Spacer()
+                            Image(systemName:"chevron.up.chevron.down").font(.caption)
+                        }.frame(minHeight:44)
+                    }.disabled(model.busy)
+                }
+            }
+            Spacer(minLength:0)
+        }.padding(18).foregroundStyle(.white).tint(.white)
+            .background(LinearGradient(colors:[Color(red:0.07,green:0.16,blue:0.35),Color(red:0.13,green:0.32,blue:0.81)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20))
+    }
     var send:some View {
         List {
-            Section("Hedef"){
-                if model.devices.isEmpty {Text("Cihazlar sekmesinden eşleştir.")}
-                else {Picker("Cihaz",selection:Binding(get:{model.target?.pin ?? ""},set:{key in model.target=model.devices.first{$0.pin==key};model.save()})){
-                    ForEach(model.devices){device in Text(device.name).tag(device.pin)}
-                }.disabled(model.busy)}
-            }
             Section {
-                PhotosPicker(selection:$photo,matching:.images,preferredItemEncoding:.current){Label("Fotoğraf",systemImage:"photo")}
-                Button{picker=true}label:{Label("Dosya",systemImage:"doc")}
-                Button{camera=true}label:{Label("Kamera",systemImage:"camera")}.disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
-                Button{scanner=true}label:{Label("Belge tara",systemImage:"doc.viewfinder")}.disabled(!VNDocumentCameraViewController.isSupported)
+                destination
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:126),spacing:12)],spacing:12) {
+                    PhotosPicker(selection:$photo,matching:.images,preferredItemEncoding:.current) {
+                        tile("Fotoğraf",icon:"photo.on.rectangle",tint:.purple)
+                    }
+                    Button {picker=true} label:{tile("Dosya",icon:"folder.fill",tint:.blue)}
+                    Button {camera=true} label:{tile("Kamera",icon:"camera.fill",tint:.teal)}
+                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                    Button {scanner=true} label:{tile("Belge tara",icon:"doc.viewfinder",tint:.orange)}
+                        .disabled(!VNDocumentCameraViewController.isSupported)
+                }.buttonStyle(.plain).disabled(model.busy)
+            }.listRowInsets(EdgeInsets(top:6,leading:0,bottom:6,trailing:0))
+                .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            Section("Pano ve bağlantılar") {
                 TextField("Metin veya bağlantı",text:$text,axis:.vertical).textInputAutocapitalization(.never)
                 Button("Pano için sıraya ekle"){model.run{try model.data(Data(text.utf8),name:"Pano.txt",kind:"clipboard")}}.disabled(text.isEmpty)
                 Button("Bağlantı olarak ekle"){model.run{try model.data(Data(text.utf8),name:"Link.txt",kind:"link")}}.disabled(!["http","https"].contains(URL(string:text)?.scheme?.lowercased() ?? ""))
@@ -147,7 +220,7 @@ struct HomeView:View {
             }
             Section("Kuyrukta"){
                 ForEach(model.queue,id:\.self){queuedFile in
-                    Button("Gönder · "+queuedFile.lastPathComponent){model.send(queuedFile)}.disabled(model.target==nil || model.busy)
+                    Button {model.send(queuedFile)} label:{Label("Gönder · \(queuedFile.lastPathComponent)",systemImage:"arrow.up.circle.fill").frame(minHeight:44)}.disabled(model.target==nil || model.busy)
                     .swipeActions {Button("Sil",role:.destructive){try? FileManager.default.removeItem(at:queuedFile.deletingLastPathComponent());model.reload()}.disabled(model.busy)}
                 }
             }
@@ -163,7 +236,7 @@ struct HomeView:View {
                                 if offer.kind=="link",let url=URL(string:try String(contentsOf:received,encoding:.utf8)),
                                    ["https","http"].contains(url.scheme?.lowercased() ?? ""),url.host != nil,
                                    url.user==nil,url.password==nil {receivedLink=url}
-                                model.status="Teslim edildi"
+                                model.status=String(localized:"Teslim edildi")
                             }}
                             Button("Reddet"){model.run{
                                 let client=try model.client();defer{client.close()}
@@ -207,6 +280,7 @@ struct HomeView:View {
         }
         .onChange(of:photo){_,item in
             guard let item else {return}
+            photo=nil
             model.run {
                 guard let raw=try await item.loadTransferable(type:Data.self),let image=UIImage(data:raw) else {throw BridgeError.invalid}
                 pages=[image];editing=true
