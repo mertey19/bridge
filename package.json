@@ -1,0 +1,40 @@
+{
+  "name": "bridge-local",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "start": "node apps/desktop/server.mjs",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "lint": "eslint apps/desktop/src",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "test:peers": "node --test tests/peers.test.mjs",
+    "package": "node scripts/package.mjs",
+    "native:stage": "node scripts/native.mjs",
+    "native:build": "npm run build && npm run package && npm run native:stage && cd apps/desktop && tauri build --bundles nsis",
+    "test:native": "node --test tests/native.e2e.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0",
+    "dns-packet": "^5.6.1",
+    "lucide-react": "^0.577.0",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "selfsigned": "^5.5.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@typescript-eslint/parser": "^8.53.0",
+    "esbuild": "^0.27.0",
+    "eslint": "^9.39.1",
+    "playwright-core": "^1.57.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3"
+  }
+}
