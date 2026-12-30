@@ -1,0 +1,4 @@
+settings:
+  base:
+    DEVELOPMENT_TEAM: REPLACE_ME
+    BRIDGE_PREFIX: com.example.personalbridge
