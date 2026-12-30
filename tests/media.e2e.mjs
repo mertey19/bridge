@@ -29,23 +29,23 @@ function silentAudio() {
 test(
   'Windows media session over TLS · pause, replay rejection and resume',
   { timeout: 80000 },
-  async (t) => {
-    let clean
-    const root = workspace({ after: (fn) => (clean = fn) })
+  async (context) => {
+    let cleanup
+    const root = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
     const host = await new BridgePeer(path.join(root, 'host'), 'Windows').open()
     const remote = await new BridgePeer(path.join(root, 'remote'), 'Mobile').open()
     let browser
-    t.after(async () => {
+    context.after(async () => {
       await browser?.close()
       host.close()
       remote.close()
-      clean()
+      cleanup()
     })
     host.addPeer(remote.invite())
     remote.addPeer(host.invite())
     host.permissions(remote.keys.pin, ['media'])
-    const request = (op, player, id = randomUUID()) =>
-      remote.call(host.keys.pin, 'media', { op, id, player, at: Date.now() })
+    const request = (operation, player, commandId = randomUUID()) =>
+      remote.call(host.keys.pin, 'media', { op: operation, id: commandId, player, at: Date.now() })
     const volume = await request('volume')
     assert.ok(Number.isFinite(volume.volume) && typeof volume.muted === 'boolean')
     const title = 'Bridge-' + randomUUID()
@@ -98,15 +98,17 @@ test(
     await assert.rejects(request('toggle', '0'.repeat(64)), /NO_TARGET/)
     const paused = () => page.evaluate(() => document.querySelector('audio').paused)
     assert.equal(await paused(), false)
-    const id = randomUUID()
-    await request('toggle', target, id)
+    const commandId = randomUUID()
+    await request('toggle', target, commandId)
     await page.waitForFunction(() => document.querySelector('audio').paused)
-    await assert.rejects(request('toggle', target, id), /CONFLICT/)
+    await assert.rejects(request('toggle', target, commandId), /CONFLICT/)
     assert.equal(await paused(), true)
     assert.equal((await request('status', target)).state, 'Paused')
     await request('toggle', target)
     await page.waitForFunction(() => !document.querySelector('audio').paused)
     assert.equal((await request('status', target)).state, 'Playing')
-    t.diagnostic('A real isolated Chromium session paused once and resumed. System volume read only.')
+    context.diagnostic(
+      'A real isolated Chromium session paused once and resumed. System volume read only.',
+    )
   },
 )

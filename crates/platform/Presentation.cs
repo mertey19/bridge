@@ -4,21 +4,21 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 
-internal static class Presentation
+internal static class PowerPointControl
 {
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+    private static extern int GetClassName(IntPtr window, StringBuilder className, int capacity);
 
-    private static bool HasFocus(int process, string expectedClass)
+    private static bool HasForegroundWindow(int processId, string expectedClass)
     {
         IntPtr window = GetForegroundWindow();
-        uint owner;
-        GetWindowThreadProcessId(window, out owner);
-        var name = new StringBuilder(128);
-        return owner == process && GetClassName(window, name, name.Capacity) > 0 &&
-            string.Equals(name.ToString(), expectedClass, StringComparison.OrdinalIgnoreCase);
+        uint foregroundProcessId;
+        GetWindowThreadProcessId(window, out foregroundProcessId);
+        var className = new StringBuilder(128);
+        return foregroundProcessId == processId && GetClassName(window, className, className.Capacity) > 0 &&
+            string.Equals(className.ToString(), expectedClass, StringComparison.OrdinalIgnoreCase);
     }
 
     private static int Reject(string reason)
@@ -36,46 +36,47 @@ internal static class Presentation
         {
             var processes = Process.GetProcessesByName("POWERPNT");
             if (processes.Length != 1) return Reject("window");
-            int owner = processes[0].Id;
-            dynamic app = Marshal.GetActiveObject("PowerPoint.Application");
-            dynamic show;
-            if (args[0] == "start")
+            int powerPointProcessId = processes[0].Id;
+            dynamic powerPoint = Marshal.GetActiveObject("PowerPoint.Application");
+            dynamic slideShow;
+            string operation = args[0];
+            if (operation == "start")
             {
-                if (app.Presentations.Count != 1 || app.SlideShowWindows.Count != 0) return Reject("window");
-                dynamic settings = app.ActivePresentation.SlideShowSettings;
-                if (!HasFocus(owner, "PPTFrameClass")) return Reject("focus");
-                show = settings.Run();
+                if (powerPoint.Presentations.Count != 1 || powerPoint.SlideShowWindows.Count != 0) return Reject("window");
+                dynamic settings = powerPoint.ActivePresentation.SlideShowSettings;
+                if (!HasForegroundWindow(powerPointProcessId, "PPTFrameClass")) return Reject("focus");
+                slideShow = settings.Run();
             }
             else
             {
-                if (app.SlideShowWindows.Count != 1) return Reject("window");
-                show = app.SlideShowWindows.Item(1);
+                if (powerPoint.SlideShowWindows.Count != 1) return Reject("window");
+                slideShow = powerPoint.SlideShowWindows.Item(1);
             }
 
-            dynamic view = show.View;
-            string name = show.Presentation.Name;
+            dynamic slideView = slideShow.View;
+            string name = slideShow.Presentation.Name;
             // Never redirect input or activate an application on the remote sender's behalf.
-            if (args[0] != "start" && !HasFocus(owner, "screenClass")) return Reject("focus");
-            switch (args[0])
+            if (operation != "start" && !HasForegroundWindow(powerPointProcessId, "screenClass")) return Reject("focus");
+            switch (operation)
             {
-                case "next": view.Next(); break;
-                case "previous": view.Previous(); break;
-                case "black": view.State = (int)view.State == 3 ? 1 : 3; break;
-                case "exit": view.Exit(); break;
+                case "next": slideView.Next(); break;
+                case "previous": slideView.Previous(); break;
+                case "black": slideView.State = (int)slideView.State == 3 ? 1 : 3; break;
+                case "exit": slideView.Exit(); break;
                 case "status": case "start": break;
                 default: return Reject("unsupported");
             }
 
-            bool running = app.SlideShowWindows.Count == 1 && args[0] != "exit";
+            bool running = powerPoint.SlideShowWindows.Count == 1 && operation != "exit";
             int? slide = null;
             bool? black = null;
             if (running)
             {
                 try
                 {
-                    int position = view.CurrentShowPosition;
+                    int position = slideView.CurrentShowPosition;
                     if (position > 0) slide = position;
-                    black = (int)view.State == 3;
+                    black = (int)slideView.State == 3;
                 }
                 catch (COMException) { }
             }

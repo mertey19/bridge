@@ -2,27 +2,35 @@ import { fileURLToPath } from 'node:url'
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { parseWebLink, validateLocalPath, check } from '../core/guard.mjs'
-export function openItem(target, folder = false) {
-  const value = folder ? validateLocalPath(target, true) : parseWebLink(target)
-  const cmd = process.platform === 'darwin' ? '/usr/bin/open' : folder ? 'explorer.exe' : 'rundll32.exe'
-  const args = process.platform === 'win32' && !folder ? ['url.dll,FileProtocolHandler', value] : [value]
-  const child = spawn(cmd, args, { windowsHide: true, stdio: 'ignore' })
+export function openItem(target, isFolder = false) {
+  const validatedTarget = isFolder ? validateLocalPath(target, true) : parseWebLink(target)
+  const executable =
+    process.platform === 'darwin' ? '/usr/bin/open' : isFolder ? 'explorer.exe' : 'rundll32.exe'
+  const launchArgs =
+    process.platform === 'win32' && !isFolder
+      ? ['url.dll,FileProtocolHandler', validatedTarget]
+      : [validatedTarget]
+  const child = spawn(executable, launchArgs, { windowsHide: true, stdio: 'ignore' })
   return new Promise((resolve, reject) => {
     child.once('error', reject)
     child.once('spawn', resolve)
   })
 }
-export function clipboard(file, image = false) {
+export function clipboard(file, isImage = false) {
   validateLocalPath(file)
   if (process.platform === 'win32') {
-    execFileSync(fileURLToPath(new URL('Clipboard.exe', import.meta.url)), [image ? 'png' : 'text'], {
-      input: Buffer.from(file).toString('base64') + '\n',
-      windowsHide: true,
-      timeout: 8000,
-    })
+    execFileSync(
+      fileURLToPath(new URL('Clipboard.exe', import.meta.url)),
+      [isImage ? 'png' : 'text'],
+      {
+        input: Buffer.from(file).toString('base64') + '\n',
+        windowsHide: true,
+        timeout: 8000,
+      },
+    )
   } else {
     check(process.platform === 'darwin', 'UNAVAILABLE')
-    if (image)
+    if (isImage)
       execFileSync('/usr/bin/osascript', [
         '-e',
         'on run argv',

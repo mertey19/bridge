@@ -5,13 +5,13 @@ using System.Drawing;
 using System.Linq;
 class ClipboardMemoryTest
 {
-    static string input;
-    static bool image;
+    static string inputPath;
+    static bool expectImage;
     public static void Check(DataObject data)
     {
-        if (!image)
+        if (!expectImage)
         {
-            if (data.GetText(TextDataFormat.UnicodeText) != File.ReadAllText(input))
+            if (data.GetText(TextDataFormat.UnicodeText) != File.ReadAllText(inputPath))
                 throw new InvalidDataException();
         }
         else
@@ -19,11 +19,11 @@ class ClipboardMemoryTest
             if (!data.ContainsImage())
                 throw new InvalidDataException();
             var png = (MemoryStream)data.GetData("PNG", false);
-            if (!png.ToArray().SequenceEqual(File.ReadAllBytes(input)))
+            if (!png.ToArray().SequenceEqual(File.ReadAllBytes(inputPath)))
                 throw new InvalidDataException();
-            using (var source = new Bitmap(input)) using (var bmp = new Bitmap(data.GetImage()))
+            using (var source = new Bitmap(inputPath)) using (var clipboardImage = new Bitmap(data.GetImage()))
             {
-                if (bmp.Size != source.Size || bmp.GetPixel(120, 60).ToArgb() != source.GetPixel(120, 60).ToArgb())
+                if (clipboardImage.Size != source.Size || clipboardImage.GetPixel(120, 60).ToArgb() != source.GetPixel(120, 60).ToArgb())
                     throw new InvalidDataException();
             }
         }
@@ -31,12 +31,12 @@ class ClipboardMemoryTest
     [STAThread]
     static void Main(string[] args)
     {
-        input = args[0];
-        image = false;
-        BridgeClipboard.CopyFile(input, image);
-        input = args[1];
-        image = true;
-        BridgeClipboard.CopyFile(input, image);
+        inputPath = args[0];
+        expectImage = false;
+        BridgeClipboard.CopyFile(inputPath, expectImage);
+        inputPath = args[1];
+        expectImage = true;
+        BridgeClipboard.CopyFile(inputPath, expectImage);
         Console.WriteLine("Pass: WinForms DataObject UnicodeText, bitmap dimensions, opaque pixel, original PNG " +
                           "bytes. No OS clipboard access.");
     }

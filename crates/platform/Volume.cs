@@ -15,7 +15,7 @@ interface IMMDeviceEnumerator
 [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IMMDevice
 {
-    void Activate(ref Guid iid, uint context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object endpoint);
+    void Activate(ref Guid interfaceId, uint context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object endpoint);
 }
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IAudioEndpointVolume
@@ -23,19 +23,19 @@ interface IAudioEndpointVolume
     void RegisterControlChangeNotify(IntPtr callback);
     void UnregisterControlChangeNotify(IntPtr callback);
     void GetChannelCount(out uint channels);
-    void SetMasterVolumeLevel(float db, ref Guid context);
-    void SetMasterVolumeLevelScalar(float v, ref Guid context);
-    void GetMasterVolumeLevel(out float db);
-    void GetMasterVolumeLevelScalar(out float v);
-    void SetChannelVolumeLevel(uint channel, float db, ref Guid context);
-    void SetChannelVolumeLevelScalar(uint channel, float v, ref Guid context);
-    void GetChannelVolumeLevel(uint channel, out float db);
-    void GetChannelVolumeLevelScalar(uint channel, out float v);
+    void SetMasterVolumeLevel(float decibels, ref Guid context);
+    void SetMasterVolumeLevelScalar(float scalarLevel, ref Guid context);
+    void GetMasterVolumeLevel(out float decibels);
+    void GetMasterVolumeLevelScalar(out float scalarLevel);
+    void SetChannelVolumeLevel(uint channel, float decibels, ref Guid context);
+    void SetChannelVolumeLevelScalar(uint channel, float scalarLevel, ref Guid context);
+    void GetChannelVolumeLevel(uint channel, out float decibels);
+    void GetChannelVolumeLevelScalar(uint channel, out float scalarLevel);
     void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
     void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
 }
 
-class AudioEndpoint
+class VolumeControl
 {
     [STAThread]
     static int Main(string[] args)
@@ -46,13 +46,13 @@ class AudioEndpoint
         {
             IMMDevice device;
             ((IMMDeviceEnumerator) new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out device);
-            object api;
-            var iid = typeof(IAudioEndpointVolume).GUID;
-            device.Activate(ref iid, 23, IntPtr.Zero, out api);
-            var endpoint = (IAudioEndpointVolume)api;
-            float value;
+            object volumeInterface;
+            var interfaceId = typeof(IAudioEndpointVolume).GUID;
+            device.Activate(ref interfaceId, 23, IntPtr.Zero, out volumeInterface);
+            var endpoint = (IAudioEndpointVolume)volumeInterface;
+            float volumeLevel;
             bool mute;
-            endpoint.GetMasterVolumeLevelScalar(out value);
+            endpoint.GetMasterVolumeLevelScalar(out volumeLevel);
             endpoint.GetMute(out mute);
             Guid context = Guid.NewGuid();
             switch (args[0])
@@ -60,10 +60,10 @@ class AudioEndpoint
             case "volume":
                 break;
             case "louder":
-                endpoint.SetMasterVolumeLevelScalar(Math.Min(value + 0.05f, 1f), ref context);
+                endpoint.SetMasterVolumeLevelScalar(Math.Min(volumeLevel + 0.05f, 1f), ref context);
                 break;
             case "quieter":
-                endpoint.SetMasterVolumeLevelScalar(Math.Max(value - 0.05f, 0f), ref context);
+                endpoint.SetMasterVolumeLevelScalar(Math.Max(volumeLevel - 0.05f, 0f), ref context);
                 break;
             case "mute":
                 endpoint.SetMute(!mute, ref context);
@@ -71,9 +71,9 @@ class AudioEndpoint
             default:
                 return 2;
             }
-            endpoint.GetMasterVolumeLevelScalar(out value);
+            endpoint.GetMasterVolumeLevelScalar(out volumeLevel);
             endpoint.GetMute(out mute);
-            Console.WriteLine("{\"volume\":" + Math.Round(value * 100).ToString(CultureInfo.InvariantCulture) +
+            Console.WriteLine("{\"volume\":" + Math.Round(volumeLevel * 100).ToString(CultureInfo.InvariantCulture) +
                               ",\"muted\":" + (mute ? "true" : "false") + "}");
             return 0;
         }

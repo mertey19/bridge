@@ -7,13 +7,13 @@ using System.Drawing;
 class ClipboardStation
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr CreateWindowStation(string name, uint flags, uint access, IntPtr sec);
+    static extern IntPtr CreateWindowStation(string name, uint flags, uint access, IntPtr securityAttributes);
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SetProcessWindowStation(IntPtr station);
     [DllImport("user32.dll")]
     static extern IntPtr GetProcessWindowStation();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr sec);
+    static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr securityAttributes);
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SetThreadDesktop(IntPtr desktop);
     [STAThread]
@@ -24,7 +24,7 @@ class ClipboardStation
             Environment.GetEnvironmentVariable("BRIDGE_RUNNER") != "github-hosted")
             return 16;
 #else
-        var old = GetProcessWindowStation();
+        var originalStation = GetProcessWindowStation();
         const uint clipboardAndDesktop = 0x0002 | 0x0008 | 0x0004 | 0x0010 | 0x0020;
         var station = CreateWindowStation("BridgeTest" + Guid.NewGuid().ToString("N"), 1, clipboardAndDesktop, IntPtr.Zero);
         if (station == IntPtr.Zero)
@@ -32,7 +32,7 @@ class ClipboardStation
             Console.WriteLine("CreateWindowStation error " + Marshal.GetLastWin32Error());
             return 10;
         }
-        if (old == station || !SetProcessWindowStation(station))
+        if (originalStation == station || !SetProcessWindowStation(station))
         {
             Console.WriteLine("SetProcessWindowStation error " + Marshal.GetLastWin32Error());
             return 10;

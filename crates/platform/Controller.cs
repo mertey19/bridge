@@ -6,48 +6,47 @@ using System.Threading.Tasks;
 using System.Diagnostics;
 using Microsoft.Win32;
 using System.Text;
-using System.Globalization;
 
 // Only the desktop process writes to stdin. Close the session when its heartbeat stops.
 class ControlSessionWindow : Form
 {
     [DllImport("user32.dll")]
-    static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint key);
+    static extern bool RegisterHotKey(IntPtr windowHandle, int id, uint modifiers, uint key);
     [DllImport("user32.dll")]
-    static extern bool UnregisterHotKey(IntPtr h, int id);
+    static extern bool UnregisterHotKey(IntPtr windowHandle, int id);
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
-    static extern IntPtr WindowFromPoint(Point p);
+    static extern IntPtr WindowFromPoint(Point screenPoint);
     [DllImport("user32.dll")]
-    static extern uint GetWindowThreadProcessId(IntPtr h, out int id);
+    static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out int processId);
     [DllImport("user32.dll")]
-    static extern uint SendInput(uint n, INPUT[] input, int size);
+    static extern uint SendInput(uint inputCount, NativeInput[] input, int inputSize);
     [StructLayout(LayoutKind.Sequential)]
-    struct INPUT
+    struct NativeInput
     {
         public uint type;
-        public Payload payload;
+        public InputPayload payload;
     }
     [StructLayout(LayoutKind.Explicit)]
-    struct Payload
+    struct InputPayload
     {
         [FieldOffset(0)]
-        public Mouse mouse;
+        public MouseInput mouse;
         [FieldOffset(0)]
-        public Keyboard key;
+        public KeyboardInput key;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct Mouse
+    struct MouseInput
     {
         public int x, y, data;
         public uint flags, time;
         public IntPtr extra;
     }
     [StructLayout(LayoutKind.Sequential)]
-    struct Keyboard
+    struct KeyboardInput
     {
-        public ushort vk, scan;
+        public ushort virtualKey, scanCode;
         public uint flags, time;
         public IntPtr extra;
     }
@@ -58,26 +57,30 @@ class ControlSessionWindow : Form
     Timer heartbeatTimer = new Timer { Interval = 200 };
     static bool IsNotepadWindow(IntPtr handle)
     {
-        int id;
-        GetWindowThreadProcessId(handle, out id);
+        int processId;
+        GetWindowThreadProcessId(handle, out processId);
         try
         {
-            return String.Equals(Process.GetProcessById(id).ProcessName, "Notepad", StringComparison.OrdinalIgnoreCase);
+            return String.Equals(Process.GetProcessById(processId).ProcessName, "Notepad", StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
             return false;
         }
     }
-    static void SendSingleInput(INPUT input)
+    static void SendSingleInput(NativeInput input)
     {
-        if (SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
+        if (SendInput(1, new NativeInput[] { input }, Marshal.SizeOf(typeof(NativeInput))) != 1)
             throw new InvalidOperationException();
     }
-    static void SendMouseInput(uint flags, int x = 0, int y = 0, int wheel = 0)
+    static void SendMouseInput(uint flags, int deltaX = 0, int deltaY = 0, int wheelDelta = 0)
     {
         SendSingleInput(
-            new INPUT { payload = new Payload { mouse = new Mouse { x = x, y = y, data = wheel, flags = flags } } });
+            new NativeInput {
+                payload = new InputPayload {
+                    mouse = new MouseInput { x = deltaX, y = deltaY, data = wheelDelta, flags = flags }
+                }
+            });
     }
     void ReleaseMouseButton()
     {
@@ -123,14 +126,18 @@ class ControlSessionWindow : Form
             string text = Encoding.UTF8.GetString(Convert.FromBase64String(fields[1]));
             if (text.Length > 128)
                 throw new InvalidOperationException();
-            foreach (char c in text)
+            foreach (char character in text)
             {
-                if (Char.IsControl(c) || GetForegroundWindow() != target)
+                if (Char.IsControl(character) || GetForegroundWindow() != target)
                     throw new InvalidOperationException();
                 foreach (uint flags in new uint[] { 4, 6 })
                     SendSingleInput(
-                        new INPUT { type = 1,
-                                    payload = new Payload { key = new Keyboard { scan = c, flags = flags } } });
+                        new NativeInput {
+                            type = 1,
+                            payload = new InputPayload {
+                                key = new KeyboardInput { scanCode = character, flags = flags }
+                            }
+                        });
             }
             return;
         }
@@ -167,38 +174,38 @@ class ControlSessionWindow : Form
             throw new InvalidOperationException();
         }
     }
-    void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    void OnSessionSwitch(object sender, SessionSwitchEventArgs eventArgs)
     {
-        if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.ConsoleDisconnect)
+        if (eventArgs.Reason == SessionSwitchReason.SessionLock || eventArgs.Reason == SessionSwitchReason.ConsoleDisconnect)
             BeginInvoke(new Action(Close));
     }
-    protected override void WndProc(ref Message m)
+    protected override void WndProc(ref Message message)
     {
-        if (m.Msg == 0x312)
+        if (message.Msg == 0x312)
         {
             Close();
             return;
         }
-        base.WndProc(ref m);
+        base.WndProc(ref message);
     }
-    protected override void OnFormClosed(FormClosedEventArgs e)
+    protected override void OnFormClosed(FormClosedEventArgs eventArgs)
     {
         heartbeatTimer.Stop();
         ReleaseMouseButton();
         UnregisterHotKey(Handle, 1);
         SystemEvents.SessionSwitch -= OnSessionSwitch;
-        base.OnFormClosed(e);
+        base.OnFormClosed(eventArgs);
     }
-    protected override async void OnShown(EventArgs e)
+    protected override async void OnShown(EventArgs eventArgs)
     {
-        base.OnShown(e);
+        base.OnShown(eventArgs);
         if (!RegisterHotKey(Handle, 1, 6, 0x7b))
         {
             Close();
             return;
         }
         SystemEvents.SessionSwitch += OnSessionSwitch;
-        heartbeatTimer.Tick += (s, ev) =>
+        heartbeatTimer.Tick += (sender, tick) =>
         {
             if (approvedWindow != IntPtr.Zero && GetForegroundWindow() != approvedWindow)
             {
@@ -244,12 +251,12 @@ class ControlSessionWindow : Form
             MaximizeBox = false, MinimizeBox = false, Padding = new Padding(10),
             BackColor = Color.FromArgb(16, 30, 64)
         };
-        var stop = new Button { Text = "Stop control · Ctrl+Alt+F12", Dock = DockStyle.Fill,
+        var stopButton = new Button { Text = "Stop control · Ctrl+Alt+F12", Dock = DockStyle.Fill,
             BackColor = Color.FromArgb(180, 34, 58), ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11, FontStyle.Bold) };
-        stop.FlatAppearance.BorderSize = 0;
-        stop.Click += (s, e) => sessionWindow.Close();
-        sessionWindow.Controls.Add(stop);
+        stopButton.FlatAppearance.BorderSize = 0;
+        stopButton.Click += (sender, eventArgs) => sessionWindow.Close();
+        sessionWindow.Controls.Add(stopButton);
         Application.Run(sessionWindow);
     }
 }

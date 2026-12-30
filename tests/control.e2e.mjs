@@ -6,41 +6,42 @@ import path from 'node:path'
 import { BridgePeer } from '../crates/transport/peer.mjs'
 import { workspace } from './support.mjs'
 
-test('Windows control helper · local approval, heartbeat loss, stale session and revocation', async (t) => {
-  let clean
-  const root = workspace({ after: (f) => (clean = f) })
+test('Windows control helper · local approval, heartbeat loss, stale session and revocation', async (context) => {
+  let cleanup
+  const root = workspace({ after: (cleanupWorkspace) => (cleanup = cleanupWorkspace) })
   const host = await new BridgePeer(path.join(root, 'host'), 'Windows').open()
   const client = await new BridgePeer(path.join(root, 'client'), 'Bridge test').open()
-  t.after(() => {
+  context.after(() => {
     host.close()
     client.close()
-    clean()
+    cleanup()
   })
   host.addPeer(client.invite())
   client.addPeer(host.invite())
   const pin = client.keys.pin
-  const call = (session, op = 'heartbeat', id = randomUUID()) =>
-    client.call(host.keys.pin, 'input', { id, op, session, at: Date.now() })
-  await assert.rejects(call(null, 'request'), /DENIED/)
+  const sendInput = (session, operation = 'heartbeat', commandId = randomUUID()) =>
+    client.call(host.keys.pin, 'input', { id: commandId, op: operation, session, at: Date.now() })
+  await assert.rejects(sendInput(null, 'request'), /DENIED/)
   host.permissions(pin, ['input'])
-  async function begin() {
+  async function beginSession() {
     const session = randomUUID()
-    assert.equal((await call(null, 'request', session)).status, 'pending')
-    await assert.rejects(call(session, 'tap'), /DENIED/)
+    assert.equal((await sendInput(null, 'request', session)).status, 'pending')
+    await assert.rejects(sendInput(session, 'tap'), /DENIED/)
     host.decideControl(session, true)
-    for (let i = 0; i < 50 && host.controlState?.status !== 'active'; i++) await delay(100)
+    for (let attempt = 0; attempt < 50 && host.controlState?.status !== 'active'; attempt++)
+      await delay(100)
     assert.equal(host.controlState?.status, 'active')
-    assert.equal((await call(session)).status, 'active')
+    assert.equal((await sendInput(session)).status, 'active')
     return session
   }
-  const one = await begin()
+  const firstSession = await beginSession()
   await delay(4000)
   assert.ok(!host.controlState)
-  await assert.rejects(call(one), /DENIED/)
-  const two = await begin()
-  await assert.rejects(call(one), /DENIED/)
+  await assert.rejects(sendInput(firstSession), /DENIED/)
+  const secondSession = await beginSession()
+  await assert.rejects(sendInput(firstSession), /DENIED/)
   host.permissions(pin, [])
-  await assert.rejects(call(two), /DENIED/)
+  await assert.rejects(sendInput(secondSession), /DENIED/)
   assert.ok(!host.controlState)
   await delay(400)
 })

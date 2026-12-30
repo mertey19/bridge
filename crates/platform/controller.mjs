@@ -4,47 +4,50 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { check, isTransferId } from '../core/guard.mjs'
-const run = promisify(execFile)
+const execFileAsync = promisify(execFile)
 const sessions = new WeakMap()
 const recentCommands = new WeakMap()
 const playbackInProgress = new WeakSet()
 const helperPath = (name) => fileURLToPath(new URL(name, import.meta.url))
 const textOnly = process.platform === 'darwin'
 const inputHelper = helperPath(textOnly ? 'TextEditSession' : 'Controller.exe')
-const media = { toggle: 'playpause', next: 'next track', previous: 'previous track' }
-const audioOps = ['louder', 'quieter', 'mute', 'volume']
-const slides = {
+const mediaCommands = { toggle: 'playpause', next: 'next track', previous: 'previous track' }
+const volumeOperations = ['louder', 'quieter', 'mute', 'volume']
+const slideCommands = {
   start: 'start front document',
   next: 'show next',
   previous: 'show previous',
   exit: 'stop front document',
   status: 'get name of front document',
 }
-export async function controlPlayback(mode, op, expectedPlayer) {
+export async function controlPlayback(mode, operation, expectedPlayer) {
   check(
     expectedPlayer === undefined ||
       (typeof expectedPlayer === 'string' && /^[0-9a-f]{64}$/.test(expectedPlayer)),
   )
   check(
     (mode === 'media'
-      ? ['toggle', 'next', 'previous', 'status', 'forward', 'rewind', ...audioOps]
+      ? ['toggle', 'next', 'previous', 'status', 'forward', 'rewind', ...volumeOperations]
       : ['start', 'next', 'previous', 'exit', 'black', 'status']
-    ).includes(op),
+    ).includes(operation),
   )
   if (process.platform === 'win32') {
-    if (mode === 'media' && audioOps.includes(op)) {
-      const result = await run(helperPath('Volume.exe'), [op], { windowsHide: true, timeout: 3000 })
+    if (mode === 'media' && volumeOperations.includes(operation)) {
+      const result = await execFileAsync(helperPath('Volume.exe'), [operation], {
+        windowsHide: true,
+        timeout: 3000,
+      })
       return JSON.parse(result.stdout)
     }
     try {
       if (mode === 'presentation') {
-        const result = await run(helperPath('Presentation.exe'), [op], {
+        const result = await execFileAsync(helperPath('Presentation.exe'), [operation], {
           windowsHide: true,
           timeout: 5000,
         })
         return JSON.parse(result.stdout)
       }
-      const { stdout } = await run(
+      const { stdout } = await execFileAsync(
         'powershell.exe',
         [
           '-NonInteractive',
@@ -52,7 +55,7 @@ export async function controlPlayback(mode, op, expectedPlayer) {
           '-File',
           helperPath('media.ps1'),
           mode,
-          op,
+          operation,
           ...(expectedPlayer ? [expectedPlayer] : []),
         ],
         { windowsHide: true, timeout: 7000 },
@@ -67,15 +70,15 @@ export async function controlPlayback(mode, op, expectedPlayer) {
     }
   }
   check(process.platform === 'darwin', 'UNAVAILABLE')
-  if (mode === 'media' && audioOps.includes(op)) {
+  if (mode === 'media' && volumeOperations.includes(operation)) {
     const action = {
       mute: 'set volume output muted not (output muted of (get volume settings))',
       volume: '',
       louder: 'set volume output volume ((output volume of (get volume settings)) + 5)',
       quieter: 'set volume output volume ((output volume of (get volume settings)) - 5)',
-    }[op]
+    }[operation]
     const reply = (
-      await run('/usr/bin/osascript', [
+      await execFileAsync('/usr/bin/osascript', [
         '-e',
         action +
           '\nreturn {output volume of (get volume settings),output muted of (get volume settings)}',
@@ -83,68 +86,71 @@ export async function controlPlayback(mode, op, expectedPlayer) {
     ).stdout.split(',')
     return { volume: Number(reply[0]), muted: reply[1].trim() === 'true' }
   }
-  const app = mode === 'media' ? 'Music' : 'Keynote'
-  const cmd = mode === 'media' ? media[op] : slides[op]
-  check(cmd, 'UNAVAILABLE')
-  const script = `if application "${app}" is not running then error "unavailable"
-tell application "${app}"
+  const application = mode === 'media' ? 'Music' : 'Keynote'
+  const playbackCommand = mode === 'media' ? mediaCommands[operation] : slideCommands[operation]
+  check(playbackCommand, 'UNAVAILABLE')
+  const script = `if application "${application}" is not running then error "unavailable"
+tell application "${application}"
 ${mode === 'media' ? 'set targetName to name of current track' : 'if not frontmost then error "focus"\\nset targetName to name of front document'.replace('\\n', '\n')}
-${cmd}
+${playbackCommand}
 return targetName
 end tell`
   return {
-    name: (await run('/usr/bin/osascript', ['-e', script], { timeout: 4500 })).stdout.trim(),
+    name: (
+      await execFileAsync('/usr/bin/osascript', ['-e', script], { timeout: 4500 })
+    ).stdout.trim(),
   }
 }
-export function stop(peer, pin) {
+export function stopControlSession(peer, pin) {
   const session = sessions.get(peer)
   if (!session || (pin && pin !== session.pin)) return
   sessions.delete(peer)
   clearTimeout(session.timeout)
   peer.controlState = null
   session.child?.stdin.end('stop\n')
-  for (const cb of session.waiting) cb('closed')
+  for (const resolveCommand of session.waiting) resolveCommand('closed')
 }
-function expireSession(p, s, ms) {
-  clearTimeout(s.timeout)
-  s.timeout = setTimeout(() => stop(p), ms)
+function resetSessionTimeout(peer, session, timeoutMs) {
+  clearTimeout(session.timeout)
+  session.timeout = setTimeout(() => stopControlSession(peer), timeoutMs)
 }
-export function respondToControlRequest(peer, id, accept) {
-  const s = sessions.get(peer)
-  check(s && s.id === id && !s.child, 'EXPIRED')
-  if (!accept) return stop(peer)
-  peer.peer(s.pin, 'input')
-  const child = (s.child = spawn(inputHelper, [s.name], {
+export function respondToControlRequest(peer, requestId, accept) {
+  const session = sessions.get(peer)
+  check(session && session.id === requestId && !session.child, 'EXPIRED')
+  if (!accept) return stopControlSession(peer)
+  peer.peer(session.pin, 'input')
+  const child = (session.child = spawn(inputHelper, [session.name], {
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: false,
   }))
-  const close = () => {
-    if (sessions.get(peer) === s) stop(peer)
+  const onHelperClosed = () => {
+    if (sessions.get(peer) === session) stopControlSession(peer)
   }
-  child.on('error', close)
-  child.on('exit', close)
-  child.stdin.on('error', close)
+  child.on('error', onHelperClosed)
+  child.on('exit', onHelperClosed)
+  child.stdin.on('error', onHelperClosed)
   createInterface({ input: child.stdout }).on('line', (line) => {
-    if (sessions.get(peer) !== s) return
+    if (sessions.get(peer) !== session) return
     if (line === 'ready') {
       peer.controlState.status = 'active'
-      expireSession(peer, s, 3200)
-    } else s.waiting.shift()?.(line)
+      resetSessionTimeout(peer, session, 3200)
+    } else session.waiting.shift()?.(line)
   })
 }
 export async function handleRemoteCommand(peer, pin, mode, command) {
-  const p = peer.peer(pin, mode)
+  const remotePeer = peer.peer(pin, mode)
   check(
     isTransferId(command.id) &&
       Number.isFinite(command.at) &&
       Math.abs(Date.now() - command.at) < 3000,
     'EXPIRED',
   )
-  const cache = recentCommands.get(peer) || new Map()
-  recentCommands.set(peer, cache)
-  for (const [id, at] of cache) if (at < Date.now() - 6000) cache.delete(id)
-  check(cache.size < 400 && !cache.has(command.id), 'CONFLICT')
-  cache.set(command.id, Date.now())
+  const commandTimes = recentCommands.get(peer) || new Map()
+  recentCommands.set(peer, commandTimes)
+  for (const [commandId, receivedAt] of commandTimes)
+    if (receivedAt < Date.now() - 6000) commandTimes.delete(commandId)
+  check(commandTimes.size < 400 && !commandTimes.has(command.id), 'CONFLICT')
+  commandTimes.set(command.id, Date.now())
   if (mode !== 'input') {
     // Do not queue a second keypress behind a slow player.
     check(!playbackInProgress.has(peer), 'BUSY')
@@ -158,51 +164,61 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
     }
   }
   check(process.platform === 'win32' || textOnly, 'UNSUPPORTED')
-  const s = sessions.get(peer)
+  const session = sessions.get(peer)
   if (command.op === 'request') {
     check(existsSync(inputHelper), 'UNSUPPORTED')
-    check(!s, 'BUSY')
-    const state = { pin, id: command.id, name: p.name, waiting: [], last: Date.now() }
-    sessions.set(peer, state)
-    expireSession(peer, state, 30000)
-    peer.controlState = { pin, id: command.id, name: p.name, status: 'pending' }
+    check(!session, 'BUSY')
+    const pendingSession = {
+      pin,
+      id: command.id,
+      name: remotePeer.name,
+      waiting: [],
+      last: Date.now(),
+    }
+    sessions.set(peer, pendingSession)
+    resetSessionTimeout(peer, pendingSession, 30000)
+    peer.controlState = { pin, id: command.id, name: remotePeer.name, status: 'pending' }
     return { status: 'pending', textOnly }
   }
-  check(s && pin === s.pin && command.session === s.id, 'DENIED')
+  check(session && pin === session.pin && command.session === session.id, 'DENIED')
   if (command.op === 'stop') {
-    stop(peer, pin)
+    stopControlSession(peer, pin)
     return { status: 'ended' }
   }
   if (command.op === 'heartbeat' && peer.controlState.status === 'pending')
     return { status: 'pending' }
-  check(peer.controlState.status === 'active' && s.child && s.waiting.length < 4, 'DENIED')
+  check(
+    peer.controlState.status === 'active' && session.child && session.waiting.length < 4,
+    'DENIED',
+  )
   if (textOnly) check(['heartbeat', 'text'].includes(command.op), 'UNSUPPORTED')
   check(['heartbeat', 'tap', 'right', 'move', 'down', 'up', 'text', 'scroll'].includes(command.op))
-  let line = command.op
-  const delta = (x) => {
-    check(Number.isInteger(x) && Math.abs(x) <= 500)
-    return x
+  let helperCommand = command.op
+  const validateDelta = (distance) => {
+    check(Number.isInteger(distance) && Math.abs(distance) <= 500)
+    return distance
   }
-  if (command.op === 'move') line += ' ' + delta(command.x) + ' ' + delta(command.y)
-  if (command.op === 'scroll') line += ' ' + delta(command.y)
+  if (command.op === 'move')
+    helperCommand += ' ' + validateDelta(command.x) + ' ' + validateDelta(command.y)
+  if (command.op === 'scroll') helperCommand += ' ' + validateDelta(command.y)
   if (command.op === 'text') {
     check(
       typeof command.text === 'string' &&
         command.text.length <= 128 &&
         !/[\x00-\x1f]/.test(command.text),
     )
-    line += ' ' + Buffer.from(command.text).toString('base64')
+    helperCommand += ' ' + Buffer.from(command.text).toString('base64')
   }
-  if (command.op !== 'heartbeat') s.last = Date.now()
-  if (Date.now() - s.last > 60000) {
-    stop(peer)
+  if (command.op !== 'heartbeat') session.last = Date.now()
+  if (Date.now() - session.last > 60000) {
+    stopControlSession(peer)
     throw Error('EXPIRED')
   }
-  expireSession(peer, s, 3200)
-  const result = await new Promise((resolve) => {
-    s.waiting.push(resolve)
-    s.child.stdin.write(line + '\n')
+  resetSessionTimeout(peer, session, 3200)
+  const helperReply = await new Promise((resolve) => {
+    session.waiting.push(resolve)
+    session.child.stdin.write(helperCommand + '\n')
   })
-  check(result === 'ok', 'DENIED')
+  check(helperReply === 'ok', 'DENIED')
   return { status: 'active', textOnly }
 }
