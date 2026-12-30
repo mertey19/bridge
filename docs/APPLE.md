@@ -67,3 +67,13 @@ Windows üzerinde geçici bir CA ile HTTPS ağ testi geçti. Kestirmeler uygulam
 Masaüstünde eşin klasör iznini aç, kaynak klasörü seç ve kaydet. iOS’ta Gönder sekmesinde aynı cihazı seçip Klasörden al ekranına gir. Hedef klasörü seç. Ekran açılışında ve ön plana dönüşte önizlemeyi kontrol et. Kabulden önce dosyalar yazılmamalı. Aynı adla farklı içerik varsa mevcut dosya korunmalı ve yeni ad ekranda görünmeli.
 
 Uygulama, [Apple klasör erişimi](https://developer.apple.com/documentation/uikit/providing-access-to-directories) akışındaki erişim kapsamlı URL’yi yer imi olarak saklar. Erişim sırasında NSFileCoordinator kullanır ve işlem sonunda erişimi bırakır. İzni kaldırıp yeniden açınca yeniden seçim istenmelidir. Kapsam masaüstünden mobil klasöre tek yönlü alımdır. Bu akış ve Swift testleri Xcode doğrulaması bekliyor.
+
+## Gönderim ve kumanda denemesi
+
+XcodeGen ile projeyi yeniden üret. Uygulamada ve Paylaş uzantısında Türkçe ve İngilizce metinleri ayrı ayrı kontrol et. iPad’de Gönder sekmesinde geniş alanda cihaz listesini, dar alanda hedef menüsünü dene. Hedef değiştiğinde eski isteklerin kaybolduğunu ve gönderim tamamlanmadan hedefin değiştirilemediğini doğrula.
+
+1. Windows’ta yalnızca sunum izni ver. Tek bir PowerPoint gösterisiyle başlatma, ileri, geri, süre, titreşim ve karartmayı dene. Başka bir pencereye geçince komut reddedilmeli.
+2. Medya iznini ayrıca ver. Oynatıcıyı yenile, desteklenen komutları ve ses düzeyi okumasını kontrol et.
+3. Geçici bir Not Defteri belgesinde giriş isteğini masaüstünden onayla. Tek parmakla hareketi, iki parmakla kaydırmayı ve sağ tıklamayı dene. Uygulamadan ayrıldığında oturumun durduğunu doğrula.
+
+Bu adımlar fiziksel cihazda henüz çalıştırılmadı.

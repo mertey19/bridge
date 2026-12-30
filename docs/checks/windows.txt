@@ -1,43 +1,78 @@
-✔ React desktop · 2 browser contexts · approve, transfer, revoke (6534.7671ms)
-✔ Bonjour announcement contains only discovery metadata (4.869ms)
-  ✔ automatic acceptance is per peer, inbox and file permission (121.8098ms)
-  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (134.6799ms)
-  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (87.0738ms)
-  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (51.6525ms)
-  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (223.9806ms)
-  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (284.3828ms)
-  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (230.5098ms)
-  ✔ unauthorized and expired commands, no desktop input generated (94.8731ms)
-  ✔ space limit, changed source, pause and resume (32.2807ms)
-  ✔ oversized and invalid operations rejected (13.882ms)
-✔ live socket features (2901.1732ms)
-✔ version mismatch, null, malformed JSON and shared protocol fixture (1.4178ms)
-✔ Windows device names, alternate streams, path traversal and bidi (1.5899ms)
-✔ URL retains queries and fragments, blocks non-web schemes and credentials (0.7657ms)
-✔ normalization collision, junction and migration persistence (43.1034ms)
-✔ Windows setup payload and loopback launch (1445.8686ms)
-✔ independent peers · TLS 1.3 · offline loopback (23726.1124ms)
-ℹ resume 536870912+536870912=1073741824 B, 15506 ms incl. crash/restart, SHA256 f877b6e66ba7d1d9883d805cd266ed44c825bbd058c17c20bd966725bb582bd0
+✔ React desktop · pairing, PDF batch, search, link rejection, stale monitor, revocation (14077.26ms)
+ℹ Turkish and English, keyboard, long names, reduced motion, 320/375/812/960 px, Chromium DPR 1.5.
+✔ Bonjour announcement contains only discovery metadata (1.9793ms)
+  ✔ automatic acceptance is per peer, inbox and file permission (88.9268ms)
+  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (104.3289ms)
+  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (62.2169ms)
+  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (33.153ms)
+  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (178.6485ms)
+  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (243.7866ms)
+  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (232.6306ms)
+  ✔ folder blocks reject traversal, absolute paths, aliases, device names and junctions (101.6142ms)
+  ✔ unauthorized and expired commands, no desktop input generated (81.7004ms)
+  ✔ space limit, changed source, pause and resume (34.3296ms)
+  ✔ oversized and invalid operations rejected (14.9461ms)
+✔ live socket features (2467.1787ms)
+✔ version mismatch, null, malformed JSON and shared protocol fixture (1.0381ms)
+✔ Windows device names, alternate streams, path traversal and bidi (1.142ms)
+✔ URL retains queries and fragments, blocks non-web schemes and credentials (0.7844ms)
+✔ normalization collision, junction and migration persistence (40.8456ms)
+✔ Apple app and share extension · Turkish and English resources match (16.2459ms)
+ℹ 119 matching translation keys. Resource check only.
+✔ Windows setup payload and loopback launch (1313.5114ms)
+✔ independent peers · TLS 1.3 · offline loopback (23783.8289ms)
+ℹ {"v":1,"at":1798639407187,"cpu":28.337546647405798,"ram":13634613248,"ramTotal":16989728768,"disk":477340160000,"diskTotal":480379211776,"gpu":0,"gpuStatus":"available","gpuAt":1798639407510,"gpuSource":"Windows GPUEngine · busiest engine (%)","temperature":null,"source":"os.cpus (500 ms), os.freemem, fs.statfs","unit":"%, bytes"}
+ℹ Masaüstü → Ölçü 📑.pdf 581 B sha256 290a624bdd8af23c80172db786fb10c3a8c235208986dd7239c3c40ad148b187
+ℹ Tablet → Dönüş.pdf 581 B sha256 0e7d8691b143b9f3c01e2e14a4bd892fa1f6e4119aeffb0f74f70ad6bc6e8054
+ℹ Masaüstü → Ölçü 📑 (1).pdf 587 B sha256 1d0aff0290fb646059626467217130de2224ddd11447d0f114a2f21832788c9a
+ℹ Tablet → boş.txt 0 B sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ℹ {"sourceHash":"769188d058b00f1a836f39ab8ab5ea7b5a2d53a60bb6d3eed1a1164f3c0bf17b","receiverHash":"769188d058b00f1a836f39ab8ab5ea7b5a2d53a60bb6d3eed1a1164f3c0bf17b","blockBytes":4194304,"senderPeakRSS":157966336,"firstReceiverPeakRSS":120049664,"restartedReceiverPeakRSS":161034240}
+ℹ resume 536870912+536870912=1073741824 B, 15573 ms incl. crash/restart, SHA256 769188d058b00f1a836f39ab8ab5ea7b5a2d53a60bb6d3eed1a1164f3c0bf17b
 ℹ Revoked peer denied, previous PDF unchanged
-✔ trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut (948.119ms)
-ℹ tests 20
-ℹ pass 20
+✔ trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut (855.9983ms)
+ℹ tests 22
+ℹ pass 22
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
-✔ Windows control helper · local approval, heartbeat loss, stale session and revocation (6764.4001ms)
+test tests::reads_shared_offer_fixture ... ok
+test tests::rejects_unbounded_operations ... ok
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, remote, revoke, quit (17704.5712ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync applied once, media volume read, remote hidden on revocation, peer revoked and listener closed.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+Foreground confirmed: PowerPoint
+PowerPoint over TLS: action=start slide=1 black=False replayRejected=True error=
+Foreground confirmed: slide show
+Foreground confirmed: before next
+PowerPoint over TLS: action=next slide=2 black=False replayRejected=True error=
+Foreground confirmed: before previous
+PowerPoint over TLS: action=previous slide=1 black=False replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=True replayRejected=True error=
+Foreground confirmed: before black
+PowerPoint over TLS: action=black slide=1 black=False replayRejected=True error=
+Foreground confirmed: test editor
+PowerPoint over TLS: action=next slide= black= replayRejected= error=FOCUS
+Foreground confirmed: exit
+Foreground confirmed: before exit
+PowerPoint over TLS: action=exit slide= black= replayRejected=True error=
+Verified actual slide indexes 1 to 2 to 1, focus rejection, exit.
+✔ Windows media session over TLS · pause, replay rejection and resume (6917.4062ms)
+ℹ A real isolated Chromium session paused once and resumed. System volume read only.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+✔ Windows control helper · local approval, heartbeat loss, stale session and revocation (7210.81ms)
 ℹ tests 1
 ℹ pass 1
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 Pass: WinForms DataObject UnicodeText, bitmap dimensions, opaque pixel, original PNG bytes. No OS clipboard access.
-✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, revoke, quit (12511.6576ms)
-ℹ PDF bytes and Turkish text matched, preview left directory empty, sync applied once, peer revoked and listener closed.
-ℹ tests 1
-ℹ pass 1
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-test tests::reads_shared_offer_fixture ... ok
-test tests::rejects_unbounded_operations ... ok
+CreateWindowStation error 5

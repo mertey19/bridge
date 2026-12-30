@@ -16,6 +16,19 @@ Bridge, dosyaları eşleştirdiğin cihazlar arasında doğrudan taşır. Hesap 
 
 ![Windows’ta teslim edilen PDF ve karşı cihaza gönderilen metin](docs/images/bridge.png)
 
+<details>
+<summary>İlk açılış, koyu tema, kumanda ve klasör önizlemesi</summary>
+
+| İlk cihazı bağlama | Koyu tema |
+| --- | --- |
+| ![İlk açılış](docs/images/pairing.png) | ![Koyu temada dosya aktarımı](docs/images/dark.png) |
+| **Sunum kumandası** | **Eşitlemeden önce değişen dosyalar** |
+| ![Sunum kumandası](docs/images/remote.png) | ![Klasör önizlemesi](docs/images/folder.png) |
+
+[Genişliği 375 piksel olan tarayıcı görünümü](docs/images/narrow.png)
+
+</details>
+
 **1.0 alfa** · Windows x64 üzerinde iki yerel eşle sınandı. macOS, iPhone ve iPad için kaynaklar mevcut. Apple derlemeleri ve farklı fiziksel cihazlar arasındaki kullanım henüz doğrulanmadı. Denemeler için yedekli dosyalar kullan.
 
 <a id="windows"></a>
@@ -38,9 +51,13 @@ npm.cmd start
 1. İlk açılışta Bridge yalnızca kendi bilgisayarını dinler. Tauri’de **Ayarlar** bölümünden özel ağ adresini seç, **Tam çıkış** yap ve tekrar aç. Tarayıcı sürümünde adresleri `node apps/desktop/server.mjs --addresses` ile listele. Kendi adresinle örneğin `npm.cmd start -- 192.168.1.25` çalıştır.
 2. **İlk cihazını bağla** ile iki dakika geçerli bir davet oluştur. Karşı cihazda QR kodu tara veya **Elle bağlan** alanına daveti yapıştır. Yerel oturum kodunu paylaşma.
 3. Adı ve sertifika parmak izini karşılaştırıp isteği onayla. İlk yetki yalnızca dosya teklifidir. Pano, bağlantı, klasör ve kumanda izinleri ayrı ayrı açılır.
-4. Dosyayı bırak, alıcıda **Kabul et** seç ve **Gelenler** klasörünü kontrol et. Bağlantıyı sonlandırmak için **İzinler → Cihazı unut** kullan.
+4. Bir veya daha fazla dosyayı bırak, alıcıda **Kabul et** seç ve **Gelenler** klasörünü kontrol et. Bağlantıyı sonlandırmak için **İzinler → Cihazı unut** kullan.
 
 Bağlantı kurulamıyorsa iki cihazın da aynı özel ağda olduğuna bak. Wi-Fi istemci yalıtımı veya güvenlik duvarı `47361/TCP` erişimini engelleyebilir. Bridge otomatik güvenlik duvarı kuralı eklemez.
+
+### Sunum ve medya
+
+Hedef bilgisayarda **İzinler** içinden **Sunum** veya **Medya** erişimini aç. Gönderen masaüstünde bağlantı yenilendiğinde cihaz kartındaki **Kumanda** düğmesi görünür. PowerPoint’te tek bir sunum aç. Gösteri sırasında başka bir pencereye geçilirse Bridge slayt komutunu reddeder. **Karart** ile slaytı gizle, **Göster** ile geri getir. **Durumu yenile** sunum adını ve varsa slayt numarasını getirir. Medya sekmesindeki **Ses düzeyi** mevcut ayarı değiştirmeden okur.
 
 ### Neler çalışıyor?
 
@@ -49,10 +66,10 @@ Bağlantı kurulamıyorsa iki cihazın da aynı özel ağda olduğuna bak. Wi-Fi
 | Dosyalar | Çift yönlü PDF, yarıda kesilen 1 GiB aktarım, çakışan adlar ve erişim iptali |
 | Pano ve bağlantılar | Türkçe metin ve PNG aktarımı, URL doğrulama, kopyalama için ayrı onay |
 | Klasörler | Alt klasörler, yön seçimi, değişiklik önizlemesi, çakışan kopyalar ve geri alma |
-| Kumanda | Oturum onayı, bağlantı kaybında durma ve süresi geçmiş komutların reddi |
+| Kumanda | PowerPoint slayt geçişi, karartma, odak kontrolü, medya duraklatma ve sürdürme |
 | İzleme | CPU, bellek, disk ve desteklenen Windows GPU sayaçları |
 
-Klasörlerde silme yayılımı kapalı başlar. İki yönlü kullanımda her uç kendi önizlemesini onaylar. Gerçek PowerPoint kontrolü ve uygulamalar arası yapıştırma açık testler arasındadır. [On özelliğin platform bazlı kaydı](docs/VERIFICATION.md) kapsamı ayrıntılandırır.
+Klasörlerde silme yayılımı kapalı başlar. İki yönlü kullanımda her uç kendi önizlemesini onaylar. Windows’ta PowerPoint ve yalıtılmış Chrome oynatıcısı TLS üzerinden sınandı. Word veya Paint’e gerçek yapıştırma henüz doğrulanmadı. [On özelliğin platform bazlı kaydı](docs/VERIFICATION.md) kapsamı ayrıntılandırır.
 
 <a id="development"></a>
 ## Geliştirme
@@ -78,9 +95,12 @@ npm.cmd run test:peers
 .\scripts\verify.ps1 -Native -Large
 npm.cmd run test:native
 node --test tests/control.e2e.mjs
+node --test tests/media.e2e.mjs
 .\scripts\test-clipboard.ps1 -Memory
 .\target\release\bridge.exe
 ```
+
+PowerPoint kurulu bir bilgisayarda tüm sunumları kapattıktan sonra `powershell.exe -NoProfile -STA -File scripts/test-presentation.ps1 -FocusTimeoutSeconds 75` çalıştır. Test üç geçici slayt oluşturur. Windows odak geçişine izin vermezse günlükte adı geçen test penceresini öne getir. Çalışan bir sunum varsa test işlem yapmadan durur.
 
 `-Large` testi için en az 3 GiB boş alan ayır. Testler ayrı kimlik ve geçici klasör kullanır. Paketlemeden önce uygulamada **Tam çıkış** yap.
 

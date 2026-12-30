@@ -18,8 +18,8 @@ Varsayılan arabirim 127.0.0.1. Özel IPv4 ve bağlantı yerel adresleri kullan�
 | Pano | PNG veya UTF-8 teslimi | Kullanıcı ayrıca kopyalamayı seçer. Arka planda pano okunmaz. |
 | Bağlantı | HTTP ve HTTPS metni | Alan adını inceleyip Aç veya Kopyala seçilir. |
 | Klasör | Seçilen klasördeki hariç tutulmayan normal dosyaları ve alt dizinleri listeleme ve okuma | Gizli kişisel klasör seçme. Okumak için ek onay yok. Yazma kararı alıcıdaki önizlemeden sonra verilir. |
-| Medya | Oynatma, parça, atlama, durum ve sistem ses denetimleri | Tuş simülasyonu kullanılmaz. |
-| Sunum | Etkin PowerPoint veya Keynote hedefi | Windows tarafında pencere odağı ve slayt gösterisi denetlenir. |
+| Medya | Oynatma, parça, atlama, durum ve sistem ses denetimleri | Tuş simülasyonu kullanılmaz. Windows oynatıcı bilgisi okunduktan sonra etkin hedef değişirse önceki parçaya bağlı komut reddedilir. |
+| Sunum | Etkin PowerPoint veya Keynote hedefi | Windows’ta yalnızca tek PowerPoint süreci ve doğru ön plan penceresi kabul edilir. COM ile doğrudan sunum denetlenir. Başka uygulamaya tuş gönderilmez. |
 | İzleme | İstek üzerine CPU, RAM ve disk | Windows GPU Engine sayacı varsa en yoğun motor ölçülür. Sıcaklık yok. |
 | Giriş | Windows Not Defteri odaktayken sınırlı giriş | Her oturumda onay, görünür yardımcı, Ctrl+Alt+F12, yaklaşık 3,2 saniyelik bağlantı ve 60 saniyelik hareketsizlik sınırı. |
 

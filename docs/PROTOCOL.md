@@ -17,7 +17,7 @@ Seçilen IPv4 arabiriminde 47361/TCP varsayılandır. Tüm yerel istekler karş�
 | read/{id} | Telefon JSON offset ile ikili parçayı çeker. |
 | receipt/{id} | Alıcı kaydı tamamladıktan sonra size ve sha bildirir. Karşı uç kendi kaydını doğru bildirmekle yükümlüdür. |
 | manifest, block | Yetkili eşitleme dizinindeki dosyaların SHA-256 listesi ve paylaşım sürümü share ile göreli yoldan blok okuma. En çok 256 dosya, 16 yol bileşeni ve yol başına 512 UTF-8 bayt. Önizleme ve onay arasında liste tekrar okunur. |
-| media, presentation | İşlem id, at, op. Tanımlanmış oynatıcı veya sunum eylemi. |
+| media, presentation | İşlem id, at, op. Tanımlanmış oynatıcı veya sunum eylemi. Medya komutlarında isteğe bağlı player değeri önceki yanıttaki hedefi belirtir. Sunum yanıtı name, slide, running ve black alanlarını verebilir. Bilinmeyen konum null kalır. |
 | input | request işlem id değeri onaydan sonra session olur. Her istekte yeni id, at, op ve gerekiyorsa x, y veya text gönderilir. |
 | monitor | İzinli istemciye örnekleme zamanı, kaynaklar, CPU, RAM, disk ve varsa Windows GPU motoru. Eksik ölçüm null. |
 
@@ -40,6 +40,9 @@ Seçilen IPv4 arabiriminde 47361/TCP varsayılandır. Tüm yerel istekler karş�
 | INTEGRITY, OFFSET | Boyut, özet veya devam konumu uyuşmazlığı |
 | SPACE | Yazma alanı yetersiz |
 | CANCELLED, CONFLICT | İptal veya güncel durum uyuşmazlığı |
+| FOCUS | Sunum ön planda değil |
+| NO_TARGET | Denetlenebilir sunum veya oynatıcı yok |
+| UNSUPPORTED | Hedef bu eylemi desteklemiyor |
 | OFFLINE, UNAVAILABLE | Bağlantı ya da platform işlevi kullanılamıyor |
 
 Ayrıntılı hatada gövde örneği `{"v":1,"error":"DENIED"}`. HTTP durum kodu tek başına teslim kanıtı değildir. Safari ve Kestirmeler uçları 47362 portunda ayrı kimlik doğrulaması kullanır. [Kurulum adımları](APPLE.md) bu kapsamı tanımlar.
