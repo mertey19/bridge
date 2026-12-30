@@ -6,6 +6,7 @@ import { check, isTransferId } from '../core/guard.mjs'
 const run = promisify(execFile)
 const sessions = new WeakMap()
 const recentCommands = new WeakMap()
+const playbackInProgress = new WeakSet()
 const helperPath = (name) => fileURLToPath(new URL(name, import.meta.url))
 const media = { toggle: 'playpause', next: 'next track', previous: 'previous track' }
 const audioOps = ['louder', 'quieter', 'mute', 'volume']
@@ -14,12 +15,17 @@ const slides = {
   next: 'show next',
   previous: 'show previous',
   exit: 'stop front document',
+  status: 'get name of front document',
 }
-export async function controlPlayback(mode, op) {
+export async function controlPlayback(mode, op, expectedPlayer) {
+  check(
+    expectedPlayer === undefined ||
+      (typeof expectedPlayer === 'string' && /^[0-9a-f]{64}$/.test(expectedPlayer)),
+  )
   check(
     (mode === 'media'
       ? ['toggle', 'next', 'previous', 'status', 'forward', 'rewind', ...audioOps]
-      : ['start', 'next', 'previous', 'exit', 'black']
+      : ['start', 'next', 'previous', 'exit', 'black', 'status']
     ).includes(op),
   )
   if (process.platform === 'win32') {
@@ -27,12 +33,35 @@ export async function controlPlayback(mode, op) {
       const result = await run(helperPath('Volume.exe'), [op], { windowsHide: true, timeout: 3000 })
       return JSON.parse(result.stdout)
     }
-    const { stdout } = await run(
-      'powershell.exe',
-      ['-NonInteractive', '-NoProfile', '-File', helperPath('media.ps1'), mode, op],
-      { windowsHide: true, timeout: 7000 },
-    )
-    return JSON.parse(stdout.replace(/^\uFEFF/, ''))
+    try {
+      if (mode === 'presentation') {
+        const result = await run(helperPath('Presentation.exe'), [op], {
+          windowsHide: true,
+          timeout: 5000,
+        })
+        return JSON.parse(result.stdout)
+      }
+      const { stdout } = await run(
+        'powershell.exe',
+        [
+          '-NonInteractive',
+          '-NoProfile',
+          '-File',
+          helperPath('media.ps1'),
+          mode,
+          op,
+          ...(expectedPlayer ? [expectedPlayer] : []),
+        ],
+        { windowsHide: true, timeout: 7000 },
+      )
+      return JSON.parse(stdout.replace(/^\uFEFF/, ''))
+    } catch (error) {
+      const reason = error.stderr?.split(/\r?\n/)[0]?.trim()
+      if (reason === 'focus') throw Error('FOCUS')
+      if (['no player', 'window'].includes(reason)) throw Error('NO_TARGET')
+      if (['unsupported', 'player refused'].includes(reason)) throw Error('UNSUPPORTED')
+      throw Error('UNAVAILABLE')
+    }
   }
   check(process.platform === 'darwin', 'UNAVAILABLE')
   if (mode === 'media' && audioOps.includes(op)) {
@@ -109,7 +138,18 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
   for (const [id, at] of cache) if (at < Date.now() - 6000) cache.delete(id)
   check(cache.size < 400 && !cache.has(command.id), 'CONFLICT')
   cache.set(command.id, Date.now())
-  if (mode !== 'input') return controlPlayback(mode, command.op)
+  if (mode !== 'input') {
+    // Do not queue a second keypress behind a slow player.
+    check(!playbackInProgress.has(peer), 'BUSY')
+    playbackInProgress.add(peer)
+    try {
+      const result = await controlPlayback(mode, command.op, command.player)
+      peer.peer(pin, mode)
+      return result
+    } finally {
+      playbackInProgress.delete(peer)
+    }
+  }
   check(process.platform === 'win32', 'UNAVAILABLE')
   const s = sessions.get(peer)
   if (command.op === 'request') {

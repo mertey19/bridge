@@ -18,6 +18,9 @@
     "CANCELLED",
     "OFFLINE",
     "UNAVAILABLE",
+    "FOCUS",
+    "NO_TARGET",
+    "UNSUPPORTED",
     "CONFLICT",
     "TOO_LARGE"
   ]

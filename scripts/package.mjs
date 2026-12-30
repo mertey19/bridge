@@ -38,6 +38,15 @@ if (win) {
     path.resolve('crates/platform/Volume.cs'),
   ])
   copy('crates/platform/Volume.exe')
+  run(csc, [
+    '/nologo',
+    '/platform:x64',
+    '/target:exe',
+    '/r:System.Web.Extensions.dll',
+    '/out:' + path.resolve('crates/platform/Presentation.exe'),
+    path.resolve('crates/platform/Presentation.cs'),
+  ])
+  copy('crates/platform/Presentation.exe')
   copy('scripts/Bridge.cmd', 'Bridge.cmd')
 }
 for (const folder of [

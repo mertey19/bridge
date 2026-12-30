@@ -17,6 +17,7 @@ apps/apple/Signing.yml
 crates/platform/Controller.exe
 crates/platform/Clipboard.exe
 crates/platform/Volume.exe
+crates/platform/Presentation.exe
 docs/evidence/
 *.crt
 *.cer

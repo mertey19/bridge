@@ -1,48 +1,6 @@
-param([ValidateSet('media','presentation')]$Mode,[string]$Operation)
+param([ValidateSet('media')]$Mode,[string]$Operation,[string]$ExpectedPlayer)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-if ($Mode -eq 'presentation') {
-  Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public class BridgeForeground {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder text, int size);
-  public static bool Matches(uint expected, string cls) {
-    IntPtr h=GetForegroundWindow();
-    uint pid;
-    GetWindowThreadProcessId(h,out pid);
-    var text=new StringBuilder(128);
-    return expected==pid && GetClassName(h,text,text.Capacity)>0 && String.Equals(cls,text.ToString(),StringComparison.OrdinalIgnoreCase);
-  }
-}
-'@
-  $processes=@(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue)
-  if ($processes.Count -ne 1){throw 'window'}
-  $owner=$processes[0].Id
-  $app=[Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application')
-  if ($Operation -eq 'start'){
-    if ($app.Presentations.Count -ne 1 -or $app.SlideShowWindows.Count -gt 0 -or ![BridgeForeground]::Matches($owner,'PPTFrameClass')) {throw 'focus'}
-    $window=$app.ActivePresentation.SlideShowSettings.Run()
-  } else {
-    if ($app.SlideShowWindows.Count -ne 1) {throw 'window'}
-    $window=$app.SlideShowWindows.Item(1)
-    if (![BridgeForeground]::Matches($owner,'screenClass')){throw 'focus'}
-  }
-  $name=$window.Presentation.Name
-  switch ($Operation){
-    'next' {$window.View.Next()}
-    'previous' {$window.View.Previous()}
-    'black' {$window.View.State=3}
-    'exit' {$window.View.Exit()}
-    'start' {}
-    default {throw 'unsupported'}
-  }
-  @{name=$name} | ConvertTo-Json -Compress
-  exit
-}
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $type=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
 function Wait-BridgeOperation($OperationObject,$ResultType){
@@ -53,7 +11,25 @@ function Wait-BridgeOperation($OperationObject,$ResultType){
 $manager=Wait-BridgeOperation ($type::RequestAsync()) $type
 $player=$manager.GetCurrentSession()
 if (!$player) {throw 'no player'}
+function Get-BridgeTitle {
+  try {
+    $propsType=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
+    return (Wait-BridgeOperation ($player.TryGetMediaPropertiesAsync()) $propsType).Title
+  } catch { return $null }
+}
+function Get-BridgePlayerKey([string]$Title){
+  $hash=[Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes=[Text.Encoding]::UTF8.GetBytes($player.SourceAppUserModelId+"|"+$Title)
+    return [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()
+  }finally{$hash.Dispose()}
+}
+if ($ExpectedPlayer -and (Get-BridgePlayerKey (Get-BridgeTitle)) -ne $ExpectedPlayer){throw 'no player'}
 $timeline=$player.GetTimelineProperties()
+$controls=$player.GetPlaybackInfo().Controls
+if ($Operation -in @('forward','rewind') -and !$controls.IsPlaybackPositionEnabled){throw 'unsupported'}
+if ($Operation -eq 'next' -and !$controls.IsNextEnabled){throw 'unsupported'}
+if ($Operation -eq 'previous' -and !$controls.IsPreviousEnabled){throw 'unsupported'}
 $op=switch($Operation){
   'toggle' {$player.TryTogglePlayPauseAsync()}
   'next' {$player.TrySkipNextAsync()}
@@ -66,9 +42,5 @@ $op=switch($Operation){
 if ($Operation -ne 'status' -and !(Wait-BridgeOperation $op ([bool]))) {throw 'player refused'}
 $timeline=$player.GetTimelineProperties()
 $info=$player.GetPlaybackInfo()
-$title=$null
-try{
-  $propsType=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
-  $title=(Wait-BridgeOperation ($player.TryGetMediaPropertiesAsync()) $propsType).Title
-}catch{}
-@{name=$player.SourceAppUserModelId;state=$info.PlaybackStatus.ToString();title=$title;canSeek=$info.Controls.IsPlaybackPositionEnabled;position=$timeline.Position.TotalSeconds;duration=$timeline.EndTime.TotalSeconds} | ConvertTo-Json -Compress
+$title=Get-BridgeTitle
+@{player=(Get-BridgePlayerKey $title);name=$player.SourceAppUserModelId;state=$info.PlaybackStatus.ToString();title=$title;canSeek=$info.Controls.IsPlaybackPositionEnabled;canNext=$info.Controls.IsNextEnabled;canPrevious=$info.Controls.IsPreviousEnabled;canToggle=$info.Controls.IsPlayPauseToggleEnabled;position=$timeline.Position.TotalSeconds;duration=$timeline.EndTime.TotalSeconds} | ConvertTo-Json -Compress
