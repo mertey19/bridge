@@ -1,0 +1,43 @@
+✔ React desktop · 2 browser contexts · approve, transfer, revoke (6534.7671ms)
+✔ Bonjour announcement contains only discovery metadata (4.869ms)
+  ✔ automatic acceptance is per peer, inbox and file permission (121.8098ms)
+  ✔ clipboard and link transport · duplicate, Unicode, delivery acknowledgment (134.6799ms)
+  ✔ binary PNG sent for explicit paste, permission withdrawn mid-transfer (87.0738ms)
+  ✔ poll/download and confirmed receipt · receiver has no listening endpoint (51.6525ms)
+  ✔ sync preview, no-op pass, both changes preserved, rollback and permission denial (223.9806ms)
+  ✔ recursive two-way review, source protection, opt-in recovery and inaccessible shares (284.3828ms)
+  ✔ folder watcher and periodic reconciliation only propose changes, revoke stops watching (230.5098ms)
+  ✔ unauthorized and expired commands, no desktop input generated (94.8731ms)
+  ✔ space limit, changed source, pause and resume (32.2807ms)
+  ✔ oversized and invalid operations rejected (13.882ms)
+✔ live socket features (2901.1732ms)
+✔ version mismatch, null, malformed JSON and shared protocol fixture (1.4178ms)
+✔ Windows device names, alternate streams, path traversal and bidi (1.5899ms)
+✔ URL retains queries and fragments, blocks non-web schemes and credentials (0.7657ms)
+✔ normalization collision, junction and migration persistence (43.1034ms)
+✔ Windows setup payload and loopback launch (1445.8686ms)
+✔ independent peers · TLS 1.3 · offline loopback (23726.1124ms)
+ℹ resume 536870912+536870912=1073741824 B, 15506 ms incl. crash/restart, SHA256 f877b6e66ba7d1d9883d805cd266ed44c825bbd058c17c20bd966725bb582bd0
+ℹ Revoked peer denied, previous PDF unchanged
+✔ trusted HTTPS · isolated CA, CSRF, cookie, revocation and upload-only shortcut (948.119ms)
+ℹ tests 20
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+✔ Windows control helper · local approval, heartbeat loss, stale session and revocation (6764.4001ms)
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+Pass: WinForms DataObject UnicodeText, bitmap dimensions, opaque pixel, original PNG bytes. No OS clipboard access.
+✔ Windows Tauri release · WebView2, independent TLS peer, PDF, reverse text, folder preview and apply, revoke, quit (12511.6576ms)
+ℹ PDF bytes and Turkish text matched, preview left directory empty, sync applied once, peer revoked and listener closed.
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+test tests::reads_shared_offer_fixture ... ok
+test tests::rejects_unbounded_operations ... ok
