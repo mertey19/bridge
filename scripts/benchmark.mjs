@@ -6,56 +6,59 @@ import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 import assert from 'node:assert/strict'
-const dir = fs.mkdtempSync(path.resolve('.build/bench-'))
-const a = await new BridgePeer(path.join(dir, 'A'), 'A').open()
-const b = await new BridgePeer(path.join(dir, 'B'), 'B').open()
+const benchmarkDir = fs.mkdtempSync(path.resolve('.build/bench-'))
+const sender = await new BridgePeer(path.join(benchmarkDir, 'A'), 'A').open()
+const receiver = await new BridgePeer(path.join(benchmarkDir, 'B'), 'B').open()
 const results = []
 try {
-  a.addPeer(b.invite())
-  b.addPeer(a.invite())
-  const usage = process.cpuUsage(),
-    t0 = performance.now()
+  sender.addPeer(receiver.invite())
+  receiver.addPeer(sender.invite())
+  const initialCpuUsage = process.cpuUsage(),
+    idleStartedAt = performance.now()
   await sleep(1500)
-  const dt = performance.now() - t0,
-    idle = process.cpuUsage(usage)
+  const idleDurationMs = performance.now() - idleStartedAt,
+    idle = process.cpuUsage(initialCpuUsage)
   const rss = process.memoryUsage().rss
-  for (const size of [8, 32]) {
-    const file = path.join(dir, size + '.bin')
-    for (let n = 0; n < size * 1024 ** 2; n += protocol.chunk)
+  for (const sizeMiB of [8, 32]) {
+    const file = path.join(benchmarkDir, sizeMiB + '.bin')
+    for (let offset = 0; offset < sizeMiB * 1024 ** 2; offset += protocol.chunk)
       fs.appendFileSync(file, randomBytes(protocol.chunk))
-    const id = await a.queue(b.keys.pin, file)
-    await a.send(id)
-    b.control(id, 'accept')
+    const transferId = await sender.queue(receiver.keys.pin, file)
+    await sender.send(transferId)
+    receiver.control(transferId, 'accept')
     let active = true,
-      peak = 0
-    const intervals = [],
-      start = performance.now()
-    const sampler = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 10)
-    const watch = (async () => {
+      peakRss = 0
+    const latencies = [],
+      transferStartedAt = performance.now()
+    const sampler = setInterval(() => (peakRss = Math.max(peakRss, process.memoryUsage().rss)), 10)
+    const measureLatency = (async () => {
       while (active) {
-        const t = performance.now()
-        await a.call(b.keys.pin, 'hello')
-        intervals.push(performance.now() - t)
+        const requestStartedAt = performance.now()
+        await sender.call(receiver.keys.pin, 'hello')
+        latencies.push(performance.now() - requestStartedAt)
         await sleep(12)
       }
     })()
-    const result = await a.send(id)
-    const ms = performance.now() - start
+    const result = await sender.send(transferId)
+    const durationMs = performance.now() - transferStartedAt
     active = false
     clearInterval(sampler)
-    await watch
-    assert.equal(result.sent, size * 1024 ** 2)
-    assert.equal(await hashFile(file), await hashFile(path.join(b.inbox, path.basename(file))))
-    intervals.sort((a, b) => a - b)
+    await measureLatency
+    assert.equal(result.sent, sizeMiB * 1024 ** 2)
+    assert.equal(
+      await hashFile(file),
+      await hashFile(path.join(receiver.inbox, path.basename(file))),
+    )
+    latencies.sort((left, right) => left - right)
     results.push({
       bytes: result.sent,
-      ms,
-      MiBperSecond: (size * 1000) / ms,
-      peakRSS: peak,
-      n: intervals.length,
+      ms: durationMs,
+      MiBperSecond: (sizeMiB * 1000) / durationMs,
+      peakRSS: peakRss,
+      n: latencies.length,
       helloMilliseconds: {
-        p50: intervals[Math.floor(intervals.length * 0.5)],
-        p95: intervals[Math.floor(intervals.length * 0.95)],
+        p50: latencies[Math.floor(latencies.length * 0.5)],
+        p95: latencies[Math.floor(latencies.length * 0.95)],
       },
     })
   }
@@ -67,7 +70,11 @@ try {
         ram: os.totalmem(),
         transport: '2 peers in 1 node process, IPv4 loopback, TLS 1.3, 4 MiB negotiated batch',
         node: process.version,
-        idle: { sampleMs: dt, cpuOneCorePercent: (idle.user + idle.system) / dt / 10, rss },
+        idle: {
+          sampleMs: idleDurationMs,
+          cpuOneCorePercent: (idle.user + idle.system) / idleDurationMs / 10,
+          rss,
+        },
         results,
       },
       null,
@@ -75,8 +82,11 @@ try {
     ),
   )
 } finally {
-  a.close()
-  b.close()
-  if (path.dirname(dir) === path.resolve('.build') && path.basename(dir).startsWith('bench-'))
-    fs.rmSync(dir, { recursive: true, force: true })
+  sender.close()
+  receiver.close()
+  if (
+    path.dirname(benchmarkDir) === path.resolve('.build') &&
+    path.basename(benchmarkDir).startsWith('bench-')
+  )
+    fs.rmSync(benchmarkDir, { recursive: true, force: true })
 }

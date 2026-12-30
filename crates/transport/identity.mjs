@@ -5,8 +5,8 @@ import { X509Certificate, randomUUID } from 'node:crypto'
 import selfsigned from 'selfsigned'
 import { hashBytes, check } from '../core/guard.mjs'
 
-function protectPrivateKey(value, decode) {
-  const method = decode ? 'Unprotect' : 'Protect'
+function protectPrivateKey(value, decrypt) {
+  const method = decrypt ? 'Unprotect' : 'Protect'
   const script = `$ErrorActionPreference="Stop"; Add-Type -AssemblyName System.Security; $inputBytes=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${method}($inputBytes,$null,"CurrentUser"))`
   return Buffer.from(
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -18,29 +18,32 @@ function protectPrivateKey(value, decode) {
   )
 }
 async function createIdentity() {
-  const k = await selfsigned.generate([{ name: 'commonName', value: 'Bridge-' + randomUUID() }], {
-    keyType: 'ec',
-    algorithm: 'sha256',
-    notAfterDate: new Date(Date.now() + 5 * 365 * 86400000),
-    extensions: [
-      { name: 'basicConstraints', cA: false },
-      { name: 'keyUsage', digitalSignature: true },
-      { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
-    ],
-  })
-  return { cert: k.cert, key: k.private }
+  const credentials = await selfsigned.generate(
+    [{ name: 'commonName', value: 'Bridge-' + randomUUID() }],
+    {
+      keyType: 'ec',
+      algorithm: 'sha256',
+      notAfterDate: new Date(Date.now() + 5 * 365 * 86400000),
+      extensions: [
+        { name: 'basicConstraints', cA: false },
+        { name: 'keyUsage', digitalSignature: true },
+        { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
+      ],
+    },
+  )
+  return { cert: credentials.cert, key: credentials.private }
 }
-export async function loadIdentity(dir) {
-  const file = path.join(dir, 'identity.json')
+export async function loadIdentity(profileDir) {
+  const file = path.join(profileDir, 'identity.json')
   if (!fs.existsSync(file)) {
     const { key, cert } = await createIdentity()
     let sealed
     if (process.platform === 'win32') sealed = protectPrivateKey(key, false).toString('base64')
     else if (process.platform === 'darwin') {
       sealed = randomUUID()
-      const value = Buffer.from(key).toString('base64')
+      const encodedKey = Buffer.from(key).toString('base64')
       execFileSync('/usr/bin/security', ['-i'], {
-        input: `add-generic-password -a ${sealed} -s BridgeLocal -w ${value}\n`,
+        input: `add-generic-password -a ${sealed} -s BridgeLocal -w ${encodedKey}\n`,
         stdio: ['pipe', 'ignore', 'pipe'],
       })
     } else throw Error('UNAVAILABLE')
@@ -65,7 +68,9 @@ export async function loadIdentity(dir) {
 export function certificatePin(socket) {
   const cert = socket.getPeerCertificate()
   check(
-    cert?.raw && Date.parse(cert.valid_from) <= Date.now() && Date.parse(cert.valid_to) > Date.now(),
+    cert?.raw &&
+      Date.parse(cert.valid_from) <= Date.now() &&
+      Date.parse(cert.valid_to) > Date.now(),
     'IDENTITY',
   )
   return hashBytes(cert.raw)
