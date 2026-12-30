@@ -58,14 +58,14 @@ public struct Client {
     }
     public func close(){ session.invalidateAndCancel() }
     public static func localPin() throws -> String {
-        var cert:SecCertificate?
-        guard SecIdentityCopyCertificate(try KeyStore.identity(),&cert)==errSecSuccess,let cert else { throw BridgeError.identity }
-        return hex(SHA256.hash(data:SecCertificateCopyData(cert) as Data))
+        var certificate:SecCertificate?
+        guard SecIdentityCopyCertificate(try KeyStore.identity(),&certificate)==errSecSuccess,let certificate else { throw BridgeError.identity }
+        return hex(SHA256.hash(data:SecCertificateCopyData(certificate) as Data))
     }
     public static func pair(_ code:String,name:String) async throws -> Target {
-        let raw = Data(code.utf8)
-        let target = try JSONDecoder().decode(Target.self,from:raw)
-        guard let invitation = try JSONSerialization.jsonObject(with:raw) as? [String:Any],
+        let invitationBytes = Data(code.utf8)
+        let target = try JSONDecoder().decode(Target.self,from:invitationBytes)
+        guard let invitation = try JSONSerialization.jsonObject(with:invitationBytes) as? [String:Any],
               invitation["v"] as? Int == 1, let token = invitation["token"] as? String,
               let expiry = invitation["expires"] as? Double, expiry>Date().timeIntervalSince1970*1000 else { throw BridgeError.invalid }
         let client = try Client(target)
@@ -81,17 +81,17 @@ public struct Client {
         var request = URLRequest(url:url)
         request.httpMethod = "POST"
         request.setValue(binary == nil ? "application/json":"application/octet-stream", forHTTPHeaderField:"Content-Type")
-        request.httpBody = try binary ?? JSONSerialization.data(withJSONObject:payload.merging(["v":1]){_,b in b})
+        request.httpBody = try binary ?? JSONSerialization.data(withJSONObject:payload.merging(["v":1]) { _, protocolVersion in protocolVersion })
         let (bytes,response) = try await session.bytes(for:request)
         let success = (response as? HTTPURLResponse)?.statusCode == 200
-        var result = Data()
+        var responseBody = Data()
         for try await byte in bytes {
-            guard result.count < (success ? 262144 : 4096) else { throw BridgeError.invalid }
-            result.append(byte)
+            guard responseBody.count < (success ? 262144 : 4096) else { throw BridgeError.invalid }
+            responseBody.append(byte)
         }
         if !success {
-            guard let response = try? JSONSerialization.jsonObject(with:result) as? [String:Any],
-                  response["v"] as? Int == 1, let code=response["error"] as? String else { throw DeliveryFailure.invalid }
+            guard let errorMessage = try? JSONSerialization.jsonObject(with:responseBody) as? [String:Any],
+                  errorMessage["v"] as? Int == 1, let code=errorMessage["error"] as? String else { throw DeliveryFailure.invalid }
             if code == "CANCELLED" { throw DeliveryFailure.cancelled }
             if code == "BUSY" && (route == "offer" || route.hasPrefix("chunk/")) { throw DeliveryFailure.busy }
             if code == "OFFSET" { throw DeliveryFailure.offline }
@@ -101,20 +101,31 @@ public struct Client {
             if let failure=DeliveryFailure(rawValue:code) {throw failure}
             throw DeliveryFailure.invalid
         }
-        return result
+        return responseBody
     }
     public func command(_ route:String,_ payload:[String:Any]=[:],_ binary:Data?=nil) async throws -> [String:Any] {
-        let result = try await post(route,payload,binary)
-        guard let object = try JSONSerialization.jsonObject(with:result) as? [String:Any], object["v"] as? Int == 1 else {throw BridgeError.invalid}
-        return object
+        let responseBody = try await post(route,payload,binary)
+        guard let message = try JSONSerialization.jsonObject(with:responseBody) as? [String:Any], message["v"] as? Int == 1 else {throw BridgeError.invalid}
+        return message
     }
     public func poll() async throws -> [Offer] {
         let response = try await command("poll")
         return try JSONDecoder().decode([Offer].self,from:JSONSerialization.data(withJSONObject:response["items"] ?? []))
     }
-    public func send(_ file:URL,kind:String,id:String,expected:String?=nil,folder:String?=nil,relative:String?=nil,progress:@escaping (Double)->Void) async throws {
-        try await OutgoingTransfer(pin:target.pin, exchange:command).send(file, kind:kind, id:id,
-            expected:expected, folder:folder, relative:relative, progress:progress)
+    public func send(
+        _ file: URL,
+        kind: String,
+        id transferId: String,
+        expected expectedChecksum: String? = nil,
+        folder shareId: String? = nil,
+        relative relativePath: String? = nil,
+        progress: @escaping (Double) -> Void
+    ) async throws {
+        let transfer = OutgoingTransfer(pin: target.pin, exchange: command)
+        try await transfer.send(
+            file, kind: kind, id: transferId, expected: expectedChecksum,
+            folder: shareId, relative: relativePath, progress: progress
+        )
     }
     public func receive(_ item:Offer) async throws -> URL {
         try BridgePath.validate(item.name, single: true)
@@ -122,21 +133,22 @@ public struct Client {
               !item.name.hasPrefix("."),!item.name.contains("\\"),item.size>=0,item.size<=17179869184 else {throw BridgeError.invalid}
         guard ["file","clipboard","link"].contains(item.kind),item.kind != "clipboard" || item.size<=20971520,
               item.kind != "link" || item.size<=8192 else {throw DeliveryFailure.tooLarge}
-        let dir = URL.documentsDirectory.appending(path:item.id,directoryHint:.isDirectory)
+        let transferDirectory = URL.documentsDirectory.appending(path:item.id,directoryHint:.isDirectory)
         let fileManager = FileManager.default
-        try fileManager.createDirectory(at:dir,withIntermediateDirectories:true)
-        let output = dir.appending(path:item.name)
-        let partialFile = dir.appending(path:".partial")
+        try fileManager.createDirectory(at:transferDirectory,withIntermediateDirectories:true)
+        let output = transferDirectory.appending(path:item.name)
+        let partialFile = transferDirectory.appending(path:".partial")
         if !fileManager.fileExists(atPath:output.path){
             if !fileManager.fileExists(atPath:partialFile.path){try Data().write(to:partialFile,options:.completeFileProtection)}
             let writer = try FileHandle(forWritingTo:partialFile)
             defer {try? writer.close()}
-            var at = Int(try writer.seekToEnd())
-            while at<item.size {
-                let data = try await post("read/"+item.id,["offset":at])
-                guard data.count == min(item.size-at,262144) else {throw BridgeError.interrupted}
-                try writer.write(contentsOf:data);try writer.synchronize()
-                at += data.count
+            var offset = Int(try writer.seekToEnd())
+            while offset < item.size {
+                let chunk = try await post("read/"+item.id,["offset":offset])
+                guard chunk.count == min(item.size - offset, 262144) else {throw BridgeError.interrupted}
+                try writer.write(contentsOf: chunk)
+                try writer.synchronize()
+                offset += chunk.count
             }
         }
         let source = fileManager.fileExists(atPath:output.path) ? output : partialFile
@@ -168,8 +180,8 @@ public enum SharedQueue {
     }
     public static func folder() throws -> URL {
         guard let group=Bundle.main.object(forInfoDictionaryKey:"BridgeGroup") as? String,
-              let dir=FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:group) else {throw BridgeError.unavailable}
-        return dir
+              let container=FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:group) else {throw BridgeError.unavailable}
+        return container
     }
     public static func add(_ source:URL,kind:String) throws -> URL {
         guard ["file","link","clipboard"].contains(kind),!source.lastPathComponent.hasPrefix(".") else {throw DeliveryFailure.invalid}
@@ -180,21 +192,21 @@ public enum SharedQueue {
             else if source.pathExtension.lowercased() != "txt" {throw DeliveryFailure.invalid}
         }
         let token=UUID().uuidString.lowercased()
-        let dir = try folder().appending(path:token+"_"+kind,directoryHint:.isDirectory)
-        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-        let file = dir.appending(path:source.lastPathComponent)
+        let queueDirectory = try folder().appending(path:token+"_"+kind,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:queueDirectory,withIntermediateDirectories:true)
+        let file = queueDirectory.appending(path:source.lastPathComponent)
         try FileManager.default.copyItem(at:source,to:file)
         try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:file.path)
         let device = try? lastDevice()
         try QueueEntry(id:token,pin:device?.pin,filename:file.lastPathComponent,kind:kind).write(file)
-        try Data().write(to:dir.appending(path:".ready"),options:.atomic)
+        try Data().write(to:queueDirectory.appending(path:".ready"),options:.atomic)
         return file
     }
     public static func list() throws -> [URL] {
         let fileManager=FileManager.default
-        return try fileManager.contentsOfDirectory(at:folder(),includingPropertiesForKeys:nil,options:.skipsHiddenFiles).compactMap { dir in
-            guard fileManager.fileExists(atPath:dir.appending(path:".ready").path) else {return nil}
-            let payloads=try fileManager.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.isRegularFileKey],options:.skipsHiddenFiles)
+        return try fileManager.contentsOfDirectory(at:folder(),includingPropertiesForKeys:nil,options:.skipsHiddenFiles).compactMap { queueDirectory in
+            guard fileManager.fileExists(atPath:queueDirectory.appending(path:".ready").path) else {return nil}
+            let payloads=try fileManager.contentsOfDirectory(at:queueDirectory,includingPropertiesForKeys:[.isRegularFileKey],options:.skipsHiddenFiles)
             for file in payloads {
                 guard let entry=try? QueueEntry.read(file), entry.result != "done",
                       (try? file.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else {continue}

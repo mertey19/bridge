@@ -5,7 +5,7 @@ import Foundation
 enum FolderRefresh {
     static let identifier = (Bundle.main.bundleIdentifier ?? "org.example.bridge") + ".folders"
 
-    private static func selected() -> Target? {
+    private static func selectedDevice() -> Target? {
         let defaults = UserDefaults.standard
         guard let data = defaults.data(forKey: "devices"),
               let devices = try? JSONDecoder().decode([Target].self, from: data),
@@ -18,7 +18,7 @@ enum FolderRefresh {
     static func schedule() {
         let scheduler = BGTaskScheduler.shared
         scheduler.cancel(taskRequestWithIdentifier: identifier)
-        guard selected() != nil else { return }
+        guard selectedDevice() != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         do {
@@ -29,22 +29,22 @@ enum FolderRefresh {
     }
 
     static func check() async {
-        guard let device = selected() else { return }
+        guard let device = selectedDevice() else { return }
         schedule()
         do {
             let client = try Client(device)
             defer { client.close() }
             let response = try await client.command("hello")
             try Task.checkCancellation()
-            guard selected() == device,
-                  let change = response["folderChange"] as? String, UUID(uuidString: change) != nil,
+            guard selectedDevice() == device,
+                  let revision = response["folderChange"] as? String, UUID(uuidString: revision) != nil,
                   let grants = response["permissions"] as? [String], grants.contains("folder")
             else { return }
             let defaults = UserDefaults.standard
-            defaults.set(change, forKey: "hint." + device.pin)
+            defaults.set(revision, forKey: "hint." + device.pin)
             defaults.set(false, forKey: "folderCheckUnavailable")
         } catch {
-            guard !Task.isCancelled, selected() == device else { return }
+            guard !Task.isCancelled, selectedDevice() == device else { return }
             UserDefaults.standard.set(true, forKey: "folderCheckUnavailable")
         }
     }

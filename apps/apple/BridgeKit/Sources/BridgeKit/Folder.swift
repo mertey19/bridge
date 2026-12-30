@@ -74,28 +74,28 @@ extension Client {
         return hex(hash.finalize())
     }
 
-    // Return a verified private temporary file. The caller owns only this generated URL.
+    // The caller removes the verified staging file after importing it.
     public func downloadEntry(_ entry: FolderEntry, in snapshot: FolderSnapshot) async throws -> URL {
         try snapshot.validate()
         guard snapshot.files.contains(entry) else { throw BridgeError.denied }
-        let tmp = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data().write(to:tmp, options:[.withoutOverwriting,.completeFileProtection])
+        let stagedFile = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to:stagedFile, options:[.withoutOverwriting,.completeFileProtection])
         do {
-            let writer = try FileHandle(forWritingTo:tmp)
+            let writer = try FileHandle(forWritingTo:stagedFile)
             defer { try? writer.close() }
             var offset = 0
             while offset < entry.size {
                 try Task.checkCancellation()
-                let data = try await post("block",["name":entry.name,"offset":offset,"share":snapshot.share])
-                guard data.count == min(262144,entry.size-offset) else { throw BridgeError.interrupted }
-                try writer.write(contentsOf:data)
-                offset += data.count
+                let chunk = try await post("block",["name":entry.name,"offset":offset,"share":snapshot.share])
+                guard chunk.count == min(262144,entry.size-offset) else { throw BridgeError.interrupted }
+                try writer.write(contentsOf:chunk)
+                offset += chunk.count
             }
             try writer.synchronize()
-            guard try Self.checksum(tmp) == entry.sha else { throw BridgeError.invalid }
-            return tmp
+            guard try Self.checksum(stagedFile) == entry.sha else { throw BridgeError.invalid }
+            return stagedFile
         } catch {
-            try? FileManager.default.removeItem(at:tmp)
+            try? FileManager.default.removeItem(at:stagedFile)
             throw error
         }
     }

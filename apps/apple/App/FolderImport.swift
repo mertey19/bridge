@@ -88,13 +88,13 @@ private enum FolderAccess {
             if snapshot.canPropose == true {
                 let remote=Dictionary(uniqueKeysWithValues:snapshot.files.map{($0.name.uppercased(),$0.sha)})
                 var count=0
-                func visit(_ directory:URL, prefix:String) throws {
+                func scanDirectory(_ directory:URL, prefix:String) throws {
                     for url in try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,.fileSizeKey],options:.skipsHiddenFiles) {
                         let name=prefix+url.lastPathComponent
                         try BridgePath.validate(name)
                         let attrs=try url.resourceValues(forKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey,.fileSizeKey])
                         guard attrs.isSymbolicLink != true else {throw BridgeError.invalid}
-                        if attrs.isDirectory==true { try visit(url,prefix:name+"/");continue }
+                        if attrs.isDirectory==true { try scanDirectory(url,prefix:name+"/");continue }
                         count+=1
                         guard count<=256,attrs.isRegularFile==true,let size=attrs.fileSize else{throw BridgeError.invalid}
                         let sha=try Client.checksum(url)
@@ -102,7 +102,7 @@ private enum FolderAccess {
                         outgoing.append(FolderEntry(name:name,size:size,sha:sha))
                     }
                 }
-                try visit(root,prefix:"")
+                try scanDirectory(root,prefix:"")
                 outgoing.sort{$0.name<$1.name}
             }
             return ImportPlan(snapshot:snapshot,changes:changes,outgoing:outgoing)
@@ -116,25 +116,25 @@ private enum FolderAccess {
         guard current.canPropose==true, current==plan.snapshot, plan.outgoing.contains(entry),
               try preview(current,bookmark:bookmark)==plan else {throw DeliveryFailure.conflict}
         let tokenKey="pending."+target.pin+"."+current.share+"."+entry.sha+"."+entry.name
-        let id=UserDefaults.standard.string(forKey:tokenKey) ?? UUID().uuidString.lowercased()
-        let dir=URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
-        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
-        defer{try? FileManager.default.removeItem(at:dir)}
-        let copy=dir.appending(path:(entry.name as NSString).lastPathComponent)
+        let transferId=UserDefaults.standard.string(forKey:tokenKey) ?? UUID().uuidString.lowercased()
+        let stagingDirectory=URL.temporaryDirectory.appending(path:UUID().uuidString,directoryHint:.isDirectory)
+        try FileManager.default.createDirectory(at:stagingDirectory,withIntermediateDirectories:false)
+        defer{try? FileManager.default.removeItem(at:stagingDirectory)}
+        let stagedFile=stagingDirectory.appending(path:(entry.name as NSString).lastPathComponent)
         try coordinate(bookmark,write:false) {root in
-            let src=try resolve(entry.name,inside:root,createParents:false)
-            try FileManager.default.copyItem(at:src,to:copy)
+            let sourceFile=try resolve(entry.name,inside:root,createParents:false)
+            try FileManager.default.copyItem(at:sourceFile,to:stagedFile)
         }
-        UserDefaults.standard.set(id,forKey:tokenKey)
+        UserDefaults.standard.set(transferId,forKey:tokenKey)
         do {
-            try await client.send(copy,kind:"file",id:id,expected:entry.sha,folder:current.share,relative:entry.name){_ in}
+            try await client.send(stagedFile,kind:"file",id:transferId,expected:entry.sha,folder:current.share,relative:entry.name){_ in}
         } catch let issue as DeliveryFailure {
             if issue == .cancelled || issue == .declined {UserDefaults.standard.removeObject(forKey:tokenKey)}
             throw issue
         }
     }
 
-    static func run(target: Target, bookmark: Data, approved: ImportPlan?) async throws -> ImportPlan {
+    static func syncFolder(target: Target, bookmark: Data, approved: ImportPlan?) async throws -> ImportPlan {
         let client = try Client(target)
         defer { client.close() }
         let snapshot = try await client.folderSnapshot()
@@ -142,13 +142,13 @@ private enum FolderAccess {
         guard let approved else { return plan }
         guard plan == approved else { throw BridgeError.interrupted }
         for change in plan.changes {
-            let temp = try await client.downloadEntry(change.entry,in:snapshot)
-            defer { try? FileManager.default.removeItem(at:temp) }
+            let downloadedFile = try await client.downloadEntry(change.entry,in:snapshot)
+            defer { try? FileManager.default.removeItem(at:downloadedFile) }
             try Task.checkCancellation()
             try coordinate(bookmark,write:true) { root in
                 let file = try resolve(change.destination,inside:root,createParents:true)
                 // copyItem fails if a writer created the destination after review.
-                try FileManager.default.copyItem(at:temp,to:file)
+                try FileManager.default.copyItem(at:downloadedFile,to:file)
                 guard try Client.checksum(file) == change.entry.sha else { throw BridgeError.interrupted }
             }
         }
@@ -173,7 +173,7 @@ struct FolderImport: View {
         operation = Task {
             defer { operation = nil }
             do {
-                let reviewed = try await FolderAccess.run(target:target,bookmark:data,approved:approved)
+                let reviewed = try await FolderAccess.syncFolder(target:target,bookmark:data,approved:approved)
                 try Task.checkCancellation()
                 plan = reviewed
                 let defaults = UserDefaults.standard

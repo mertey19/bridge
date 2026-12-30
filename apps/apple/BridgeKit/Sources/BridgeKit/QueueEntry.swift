@@ -88,13 +88,13 @@ public final class QueueLease {
     private let descriptor:Int32
     public init(_ file:URL) throws {
         let lock=file.deletingLastPathComponent().appending(path:".bridge-lock")
-        let fd=open(lock.path,O_RDWR | O_CREAT | O_NOFOLLOW,0o600)
-        guard fd >= 0 else {throw DeliveryFailure.invalid}
-        guard flock(fd,LOCK_EX | LOCK_NB)==0 else {
-            close(fd)
+        let lockDescriptor=open(lock.path,O_RDWR | O_CREAT | O_NOFOLLOW,0o600)
+        guard lockDescriptor >= 0 else {throw DeliveryFailure.invalid}
+        guard flock(lockDescriptor,LOCK_EX | LOCK_NB)==0 else {
+            close(lockDescriptor)
             throw DeliveryFailure.busy
         }
-        descriptor=fd
+        descriptor=lockDescriptor
     }
     deinit {close(descriptor)}
 }

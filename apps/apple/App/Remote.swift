@@ -8,7 +8,7 @@ struct SystemMonitorView:View {
     @State var live=false
     @State private var status = ""
     @Environment(\.scenePhase) var scene
-    func display(_ metric:String)->String{
+    func formatMetric(_ metric:String)->String{
         guard let value=reading[metric] as? Double,live else {return "—"}
         return metric=="cpu" ? String(format:"%.1f %%",value):String(format:"%.2f GiB",value/1073741824)
     }
@@ -19,7 +19,7 @@ struct SystemMonitorView:View {
             HStack {
                 Text(key.uppercased()).font(.headline)
                 Spacer()
-                Text(display(key) + (total.map { " / " + display($0) } ?? ""))
+                Text(formatMetric(key) + (total.map { " / " + formatMetric($0) } ?? ""))
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
             if live, let readingValue, capacity > 0 {
@@ -32,7 +32,7 @@ struct SystemMonitorView:View {
             Section {
             Label(model.target?.name ?? String(localized:"Choose a device"),systemImage:"desktopcomputer").font(.headline)
             Text(live ? String(localized:"Live"):status).foregroundStyle(live ? Color.green : Color.secondary)
-            if let at=reading["at"] as? Double {Text(Date(timeIntervalSince1970:at/1000),style:.time)}
+            if let sampleTimeMs=reading["at"] as? Double {Text(Date(timeIntervalSince1970:sampleTimeMs/1000),style:.time)}
             }
             Section("System") {
                 usage("cpu")
@@ -48,15 +48,15 @@ struct SystemMonitorView:View {
             live = false
             reading = [:]
             status = String(localized:"Check the connection and monitoring permission")
-            guard let client = try? model.client() else { return }
+            guard let client = try? model.makeClient() else { return }
             defer { client.close() }
             while !Task.isCancelled {
                 if scene == .active {
                     do {
                         let response = try await client.command("monitor")
                         guard !Task.isCancelled, client.target == model.target else { return }
-                        if scene == .active, let at = response["at"] as? Double,
-                           abs(Date().timeIntervalSince1970 * 1000 - at) <= 15000 {
+                        if scene == .active, let sampleTimeMs = response["at"] as? Double,
+                           abs(Date().timeIntervalSince1970 * 1000 - sampleTimeMs) <= 15000 {
                             reading = response
                             live = true
                         } else {
@@ -91,43 +91,45 @@ struct RemoteControlView:View {
     @State private var motionPending = false
     @State var sensitivity=1.0
     @Environment(\.scenePhase) var phase
-    func command(_ op:String,_ data:[String:Any]=[:]){
+    func sendCommand(_ operation: String, _ arguments: [String: Any] = [:]) {
         if mode != "input" && playbackBusy { return }
-        let motion = op == "move" || op == "scroll"
-        if motion && motionPending {return}
-        guard let client=try? model.client() else {return}
-        if motion {motionPending=true}
+        let isMotion = operation == "move" || operation == "scroll"
+        if isMotion && motionPending {return}
+        guard let client=try? model.makeClient() else {return}
+        if isMotion {motionPending=true}
         let currentSession=session
-        let id=UUID().uuidString.lowercased()
-        let group=mode
-        if group != "input" { playbackBusy=true }
-        var payload=data
-        if group == "media", let playerKey, ["toggle","next","previous","rewind","forward"].contains(op) {
+        let commandId=UUID().uuidString.lowercased()
+        let commandMode=mode
+        if commandMode != "input" { playbackBusy=true }
+        var payload=arguments
+        if commandMode == "media", let playerKey, ["toggle","next","previous","rewind","forward"].contains(operation) {
             payload["player"]=playerKey
         }
-        payload["id"]=id;payload["op"]=op;payload["session"]=session
+        payload["id"] = commandId
+        payload["op"] = operation
+        payload["session"] = session
         payload["at"]=Int(Date().timeIntervalSince1970*1000)
         Task {
-            defer {client.close();if group != "input" {playbackBusy=false};if motion {motionPending=false}}
+            defer {client.close();if commandMode != "input" {playbackBusy=false};if isMotion {motionPending=false}}
             do {
-                let response=try await client.command(group,payload)
-                guard group==mode, client.target==model.target, currentSession==session else {return}
+                let response=try await client.command(commandMode,payload)
+                guard commandMode==mode, client.target==model.target, currentSession==session else {return}
                 connected=true
-                if group=="media", let player=response["player"] as? String {
+                if commandMode=="media", let player=response["player"] as? String {
                     playerKey=player
                     canToggle=response["canToggle"] as? Bool ?? true
                     canNext=response["canNext"] as? Bool ?? true
                     canPrevious=response["canPrevious"] as? Bool ?? true
                 }
-                if group=="presentation" {
+                if commandMode=="presentation" {
                     slideNumber=response["slide"] as? Int
                     blackScreen=response["black"] as? Bool ?? false
-                    if op=="exit" {start=nil;slideNumber=nil}
-                    if slideFeedback && ["next","previous"].contains(op) {feedbackCount += 1}
+                    if operation=="exit" {start=nil;slideNumber=nil}
+                    if slideFeedback && ["next","previous"].contains(operation) {feedbackCount += 1}
                 }
-                if op=="request" {session=id; textOnly=response["textOnly"] as? Bool ?? false}
-                if op=="start" {start=Date()}
-                if op=="stop" {active=false;session="";drag=false;connected=false;label=String(localized:"Stopped");return}
+                if operation=="request" {session=commandId; textOnly=response["textOnly"] as? Bool ?? false}
+                if operation=="start" {start=Date()}
+                if operation=="stop" {active=false;session="";drag=false;connected=false;label=String(localized:"Stopped");return}
                 if let status=response["status"] as? String {
                     active=status=="active";label=active ? String(localized:"Active"):String(localized:"Awaiting approval")
                 }else if let volume=response["volume"] as? Int {
@@ -138,20 +140,20 @@ struct RemoteControlView:View {
                     if let time=response["position"] as? Double,let duration=response["duration"] as? Double,duration>0{label += " \(Int(time)) / \(Int(duration)) s"}
                 }
             } catch let reason as RemoteFailure {
-                guard group==mode, client.target==model.target, currentSession==session else {return}
+                guard commandMode==mode, client.target==model.target, currentSession==session else {return}
                 connected=false
                 switch reason {
                 case .focus: label=String(localized:"Presentation paused. Bring the slide show to the foreground on your computer.")
-                case .noTarget: playerKey=nil;label=group=="media" ? String(localized:"No active player found.") : String(localized:"Choose an open presentation.")
+                case .noTarget: playerKey=nil;label=commandMode=="media" ? String(localized:"No active player found.") : String(localized:"Choose an open presentation.")
                 case .unsupported: label=String(localized:"This action is unavailable.")
                 case .busy: label=String(localized:"The previous command is still running.")
                 case .expired: label=String(localized:"The command expired.")
                 }
-                if group=="input" {active=false;session=""}
+                if commandMode=="input" {active=false;session=""}
             }catch {
-                guard group==mode, client.target==model.target, currentSession==session else {return}
+                guard commandMode==mode, client.target==model.target, currentSession==session else {return}
                 connected=false;label=String(localized:"Check the device, connection and permission.")
-                if op=="heartbeat" || op=="stop"{active=false;session=""}
+                if operation=="heartbeat" || operation=="stop"{active=false;session=""}
             }
         }
     }
@@ -179,10 +181,10 @@ struct RemoteControlView:View {
                     } else {
                         Text("Windows · Only while Notepad has focus")
                     }
-                    if session.isEmpty {Button("Request control"){command("request")}}
-                    else {Button("Stop",role:.destructive){command("stop")}}
+                    if session.isEmpty {Button("Request control"){sendCommand("request")}}
+                    else {Button("Stop",role:.destructive){sendCommand("stop")}}
                     if active && !textOnly {
-                        TouchSurface(sensitivity: CGFloat(sensitivity), send: command)
+                        TouchSurface(sensitivity: CGFloat(sensitivity), send: sendCommand)
                             .frame(height:220)
                             .background(Color.blue.opacity(0.08),in:RoundedRectangle(cornerRadius:20))
                             .overlay {
@@ -193,18 +195,18 @@ struct RemoteControlView:View {
                                 }.allowsHitTesting(false)
                             }
                             .accessibilityLabel("Trackpad")
-                        Button("Left click"){command("tap")}
+                        Button("Left click"){sendCommand("tap")}
                         Slider(value:$sensitivity,in:0.5...3).accessibilityLabel("Sensitivity")
                         HStack{
-                            Button("Right click"){command("right")}
-                            Button(drag ? String(localized:"Release"):String(localized:"Hold")){drag.toggle();command(drag ? "down":"up")}
-                            Button("↑"){command("scroll",["y":120])}
-                            Button("↓"){command("scroll",["y":-120])}
+                            Button("Right click"){sendCommand("right")}
+                            Button(drag ? String(localized:"Release"):String(localized:"Hold")){drag.toggle();sendCommand(drag ? "down":"up")}
+                            Button("↑"){sendCommand("scroll",["y":120])}
+                            Button("↓"){sendCommand("scroll",["y":-120])}
                         }
                     }
                     if active {
                         TextField("Text",text:$text).textFieldStyle(.roundedBorder)
-                        Button("Type"){command("text",["text":text]);text=""}
+                        Button("Type"){sendCommand("text",["text":text]);text=""}
                     }
                 }else{
                     if mode=="presentation"{
@@ -217,31 +219,31 @@ struct RemoteControlView:View {
                             if let start { Text(start,style:.timer).font(.title2.monospacedDigit()) }
                         }.padding(.horizontal)
                         HStack {
-                            Button {command("start")} label:{Label("Start",systemImage:"play.fill")}
-                            Button {command("black")} label:{Image(systemName:blackScreen ? "sun.max" : "moon.fill")}
+                            Button {sendCommand("start")} label:{Label("Start",systemImage:"play.fill")}
+                            Button {sendCommand("black")} label:{Image(systemName:blackScreen ? "sun.max" : "moon.fill")}
                             .accessibilityLabel(blackScreen ? String(localized:"Restore"):String(localized:"Black out"))
-                            Button("Exit",role:.destructive){command("exit")}
+                            Button("Exit",role:.destructive){sendCommand("exit")}
                         }
-                        Button("Refresh presentation"){command("status")}.buttonStyle(.plain)
+                        Button("Refresh presentation"){sendCommand("status")}.buttonStyle(.plain)
                         Toggle("Haptics on slide change",isOn:$slideFeedback).font(.subheadline)
                     }else {
-                        Button("Active player"){command("status")}
-                        Button("Volume level"){command("volume")}
-                        Button("Play / Pause"){command("toggle")}.disabled(!canToggle)
-                        if canSeek { HStack{Button("−10 s"){command("rewind")};Button("+10 s"){command("forward")}} }
+                        Button("Active player"){sendCommand("status")}
+                        Button("Volume level"){sendCommand("volume")}
+                        Button("Play / Pause"){sendCommand("toggle")}.disabled(!canToggle)
+                        if canSeek { HStack{Button("−10 s"){sendCommand("rewind")};Button("+10 s"){sendCommand("forward")}} }
                         HStack {
-                            Button {command("quieter")} label:{Image(systemName:"speaker.wave.1")}
+                            Button {sendCommand("quieter")} label:{Image(systemName:"speaker.wave.1")}
                                 .accessibilityLabel("Volume −")
-                            Button {command("mute")} label:{Image(systemName:"speaker.slash")}
+                            Button {sendCommand("mute")} label:{Image(systemName:"speaker.slash")}
                                 .accessibilityLabel("Toggle mute")
-                            Button {command("louder")} label:{Image(systemName:"speaker.wave.3")}
+                            Button {sendCommand("louder")} label:{Image(systemName:"speaker.wave.3")}
                                 .accessibilityLabel("Volume +")
                         }
                     }
                     HStack(spacing:14){
-                        Button {command("previous")} label:{Label("Previous",systemImage:"chevron.left").frame(maxWidth:.infinity,minHeight:60)}
+                        Button {sendCommand("previous")} label:{Label("Previous",systemImage:"chevron.left").frame(maxWidth:.infinity,minHeight:60)}
                             .disabled(mode=="media" && !canPrevious)
-                        Button {command("next")} label:{Label("Next",systemImage:"chevron.right").frame(maxWidth:.infinity,minHeight:60)}
+                        Button {sendCommand("next")} label:{Label("Next",systemImage:"chevron.right").frame(maxWidth:.infinity,minHeight:60)}
                             .buttonStyle(.borderedProminent)
                             .disabled(mode=="media" && !canNext)
                     }.disabled(playbackBusy)
@@ -255,9 +257,9 @@ struct RemoteControlView:View {
         .task(id:session){
             while !session.isEmpty && !Task.isCancelled {
                 try? await Task.sleep(for:.seconds(1))
-                if !Task.isCancelled && phase == .active {command("heartbeat")}
+                if !Task.isCancelled && phase == .active {sendCommand("heartbeat")}
             }
-        }.onDisappear{if !session.isEmpty {command("stop")}}
-        .onChange(of:phase){_,state in if state != .active && !session.isEmpty {command("stop")}}
+        }.onDisappear{if !session.isEmpty {sendCommand("stop")}}
+        .onChange(of:phase){_,state in if state != .active && !session.isEmpty {sendCommand("stop")}}
     }
 }

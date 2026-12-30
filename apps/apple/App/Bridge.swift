@@ -20,25 +20,25 @@ import AVFoundation
     @Published var status = ""
     @Published var progress:Double?
     @Published var busy = false
-    @Published var last:URL?
+    @Published var lastReceivedFile:URL?
     var task:Task<Void,Never>?
     private let discovery=Discovery()
-    private var probing=Set<String>()
-    func browse(_ enabled:Bool) {discovery.setEnabled(enabled && !devices.isEmpty)}
+    private var activeProbes=Set<String>()
+    func setDiscoveryEnabled(_ enabled:Bool) {discovery.setEnabled(enabled && !devices.isEmpty)}
     func retryDiscovery(){discovery.restart()}
-    private func probe(_ device:Target,host:String,port:Int,epoch:UUID) {
-        let key=device.pin+host+String(port)
-        guard (device.host != host || device.port != port),probing.insert(key).inserted else {return}
+    private func verifyDiscoveredAddress(_ device:Target,host:String,port:Int,epoch:UUID) {
+        let probeKey=device.pin+host+String(port)
+        guard (device.host != host || device.port != port),activeProbes.insert(probeKey).inserted else {return}
         Task {
-            defer {probing.remove(key)}
-            for delay in [0,2,5] {
-                if delay>0 {try? await Task.sleep(for:.seconds(delay))}
+            defer {activeProbes.remove(probeKey)}
+            for delaySeconds in [0,2,5] {
+                if delaySeconds>0 {try? await Task.sleep(for:.seconds(delaySeconds))}
                 guard discovery.current(epoch), devices.contains(device) else{return}
                 guard let verified=try? await device.verified(host:host,port:port) else {continue}
-                guard discovery.current(epoch),let index=devices.firstIndex(of:device) else{return}
-                devices[index]=verified
+                guard discovery.current(epoch),let deviceIndex=devices.firstIndex(of:device) else{return}
+                devices[deviceIndex]=verified
                 if target?.pin == verified.pin {target=verified}
-                save()
+                saveDevices()
                 return
             }
         }
@@ -46,35 +46,41 @@ import AVFoundation
     init(){
         if let data=UserDefaults.standard.data(forKey:"devices"), let saved=try? JSONDecoder().decode([Target].self,from:data){
             var pins=Set<String>()
-            devices=saved.filter{pins.insert($0.pin).inserted};target=devices.first
+            devices = saved.filter { device in pins.insert(device.pin).inserted }
+            target = devices.first
             try? SharedQueue.remember(target)
         }
         discovery.found={ [weak self] prefix,host,port,generation in
             guard let self, prefix.count==10 else{return}
             for device in self.devices where device.pin.hasPrefix(prefix) {
-                self.probe(device,host:host,port:port,epoch:generation)
+                self.verifyDiscoveredAddress(device,host:host,port:port,epoch:generation)
             }
         }
-        reload()
+        reloadQueue()
     }
-    func save(){
+    func saveDevices(){
         try? SharedQueue.remember(target)
-        if let device=target {devices.removeAll{$0.pin==device.pin};devices.insert(device,at:0)}
+        if let device = target {
+            devices.removeAll { $0.pin == device.pin }
+            devices.insert(device, at: 0)
+        }
         UserDefaults.standard.set(try? JSONEncoder().encode(devices),forKey:"devices")
     }
-    func reload(){queue=(try? SharedQueue.list()) ?? []}
-    func run(_ operation:@escaping @MainActor () async throws -> Void){
+    func reloadQueue() {
+        queue = (try? SharedQueue.list()) ?? []
+    }
+    func performAction(_ operation:@escaping @MainActor () async throws -> Void){
         guard !busy else {return}
         busy=true
         task=Task {
-            defer {progress=nil;busy=false;reload()}
+            defer {progress=nil;busy=false;reloadQueue()}
             do {try await operation()}
             catch let error as DeliveryFailure {status=error.explanation}
             catch {status=Task.isCancelled ? String(localized:"Queued · Open Bridge to resume.") : String(localized:"Couldn’t finish. Check the network, permissions and device.")}
         }
     }
     func connect(_ code:String){
-        run {
+        performAction {
             self.status=String(localized:"Waiting for desktop approval")
             let paired = try await Client.pair(code,name:UIDevice.current.model)
             if let known = self.devices.first(where: { $0.pin == paired.pin }) {
@@ -82,12 +88,12 @@ import AVFoundation
             } else {
                 self.target = paired
             }
-            self.save();self.browse(true);self.status=String(localized:"Paired")
+            self.saveDevices();self.setDiscoveryEnabled(true);self.status=String(localized:"Paired")
         }
     }
     func updateAddress(_ invitation: String) {
         guard let device = target else { return }
-        run {
+        performAction {
             let candidate = try device.address(in: invitation)
             self.status = String(localized:"Waiting for desktop approval")
             let approved = try await Client.pair(invitation, name: UIDevice.current.model)
@@ -98,34 +104,38 @@ import AVFoundation
             try Task.checkCancellation()
             guard self.target == device, self.devices.contains(device) else { throw DeliveryFailure.wrongTarget }
             self.target = verified
-            self.save()
+            self.saveDevices()
             self.status = String(localized:"Connection updated")
         }
     }
-    func client() throws -> Client {
+    func makeClient() throws -> Client {
         guard let target else {throw BridgeError.denied}
         return try Client(target)
     }
-    func send(_ file:URL, again:Bool=false){
-        run {
-            let client=try self.client()
+    func sendQueuedFile(_ file: URL, again: Bool = false) {
+        performAction {
+            let client=try self.makeClient()
             defer {client.close()}
-            let dir=file.deletingLastPathComponent()
+            let queueDirectory = file.deletingLastPathComponent()
             self.status=String(localized:"Waiting for recipient approval")
-            try await client.deliver(file,again:again,cancelOnStop:true) { value in Task { @MainActor in self.progress=value } }
-            self.status=String(localized:"Delivered");self.save()
-            try FileManager.default.removeItem(at:dir)
+            try await client.deliver(file, again: again, cancelOnStop: true) { fractionSent in
+                Task { @MainActor in self.progress = fractionSent }
+            }
+            self.status = String(localized: "Delivered")
+            self.saveDevices()
+            try FileManager.default.removeItem(at:queueDirectory)
         }
     }
-    func stage(_ url:URL,kind:String="file") throws {
+    func enqueueFile(_ url: URL, kind: String = "file") throws {
         _ = try SharedQueue.add(url,kind:kind)
-        status=String(localized:"Queued");reload()
+        status = String(localized: "Queued")
+        reloadQueue()
     }
-    func data(_ bytes:Data,name:String,kind:String) throws {
+    func enqueueData(_ bytes: Data, name: String, kind: String) throws {
         let url=URL.temporaryDirectory.appending(path:name)
         try bytes.write(to:url,options:.completeFileProtection)
         defer {try? FileManager.default.removeItem(at:url)}
-        try stage(url,kind:kind)
+        try enqueueFile(url,kind:kind)
     }
 }
 private struct PollContext: Equatable {
@@ -136,7 +146,8 @@ private struct PollContext: Equatable {
 struct HomeView:View {
     @StateObject var model=BridgeModel()
     @Environment(\.horizontalSizeClass) private var width
-    @State private var tab = 0
+    private enum Tab: Hashable { case send, remote, monitor, devices }
+    @State private var tab: Tab = .send
     @Environment(\.scenePhase) var scene
     @State var code="",text=""
     @State var picker=false,scanner=false,camera=false,qr=false
@@ -160,7 +171,7 @@ struct HomeView:View {
                         List(model.devices) { device in
                             Button {
                                 model.target = device
-                                model.save()
+                                model.saveDevices()
                             } label: {
                                 HStack {
                                     Label(device.name,systemImage:"desktopcomputer")
@@ -177,22 +188,22 @@ struct HomeView:View {
                 } else {
                     NavigationStack {send.navigationTitle("Send")}
                 }
-            }.tabItem{Label("Send",systemImage:"paperplane")}.tag(0)
-            NavigationStack {RemoteControlView(model:model)}.tabItem{Label("Remote",systemImage:"hand.tap")}.tag(1)
-            NavigationStack {SystemMonitorView(model:model)}.tabItem{Label("Monitor",systemImage:"gauge")}.tag(2)
-            NavigationStack {devices.navigationTitle("Devices")}.tabItem{Label("Devices",systemImage:"desktopcomputer")}.tag(3)
+            }.tabItem{Label("Send",systemImage:"paperplane")}.tag(Tab.send)
+            NavigationStack {RemoteControlView(model:model)}.tabItem{Label("Remote",systemImage:"hand.tap")}.tag(Tab.remote)
+            NavigationStack {SystemMonitorView(model:model)}.tabItem{Label("Monitor",systemImage:"gauge")}.tag(Tab.monitor)
+            NavigationStack {devices.navigationTitle("Devices")}.tabItem{Label("Devices",systemImage:"desktopcomputer")}.tag(Tab.devices)
         }.onChange(of:model.target?.pin) { _,_ in
             model.pending = []
-            model.last = nil
+            model.lastReceivedFile = nil
             receivedLink = nil
-        }.onChange(of:scene,initial:true){_,v in
-            model.browse(v == .active)
-            if v == .active {model.reload()}
-            if v == .background {FolderRefresh.schedule()}
+        }.onChange(of:scene,initial:true) { _, scenePhase in
+            model.setDiscoveryEnabled(scenePhase == .active)
+            if scenePhase == .active {model.reloadQueue()}
+            if scenePhase == .background {FolderRefresh.schedule()}
         }
         .safeAreaInset(edge:.top){
             if !model.status.isEmpty || model.busy {
-                HStack{Text(model.status).font(.footnote);if let p=model.progress {ProgressView(value:p)}
+                HStack{Text(model.status).font(.footnote);if let progress=model.progress {ProgressView(value:progress)}
                     if model.busy {Button("Cancel"){model.task?.cancel()}}
                     else {Button(String(localized:"Close")){model.status=""}}}.padding(8).background(.thinMaterial)
             }
@@ -215,8 +226,8 @@ struct HomeView:View {
                 }
             }
             ForEach(model.devices){ device in
-                Button {model.target=device;model.save();tab=0} label:{VStack(alignment:.leading){Text(device.name);Text(device.pin).font(.caption2)}}.disabled(model.busy)
-                .swipeActions { Button("Forget",role:.destructive){FolderRefresh.clear(device.pin);model.devices.removeAll{$0==device};if model.target == device {model.target=model.devices.first};model.save()}.disabled(model.busy) }
+                Button {model.target=device;model.saveDevices();tab = .send} label:{VStack(alignment:.leading){Text(device.name);Text(device.pin).font(.caption2)}}.disabled(model.busy)
+                .swipeActions { Button("Forget",role:.destructive){FolderRefresh.clear(device.pin);model.devices.removeAll{$0==device};if model.target == device {model.target=model.devices.first};model.saveDevices()}.disabled(model.busy) }
             }
         }.sheet(isPresented:$qr){PairingScanner{code=$0;qr=false}}
     }
@@ -234,7 +245,7 @@ struct HomeView:View {
             Image(systemName:"desktopcomputer").font(.title2)
                 .frame(width:48,height:48).background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:14))
             if model.devices.isEmpty {
-                Button {tab=3} label: {
+                Button {tab = .devices} label: {
                     Label("Connect your first device",systemImage:"plus").frame(minHeight:44)
                 }
             } else {
@@ -242,7 +253,7 @@ struct HomeView:View {
                     Text("Send to").font(.caption).opacity(0.85)
                     Menu {
                         ForEach(model.devices) { device in
-                            Button {model.target=device;model.save()} label: {
+                            Button {model.target=device;model.saveDevices()} label: {
                                 if device.pin == model.target?.pin {Label(device.name,systemImage:"checkmark")}
                                 else {Text(device.name)}
                             }
@@ -278,8 +289,8 @@ struct HomeView:View {
                 .listRowSeparator(.hidden).listRowBackground(Color.clear)
             Section("Clipboard and links") {
                 TextField("Text or link",text:$text,axis:.vertical).textInputAutocapitalization(.never)
-                Button("Queue for clipboard"){model.run{try model.data(Data(text.utf8),name:"Clipboard.txt",kind:"clipboard")}}.disabled(text.isEmpty)
-                Button("Queue as a link"){model.run{try model.data(Data(text.utf8),name:"Link.txt",kind:"link")}}.disabled(!["http","https"].contains(URL(string:text)?.scheme?.lowercased() ?? ""))
+                Button("Queue for clipboard"){model.performAction{try model.enqueueData(Data(text.utf8),name:"Clipboard.txt",kind:"clipboard")}}.disabled(text.isEmpty)
+                Button("Queue as a link"){model.performAction{try model.enqueueData(Data(text.utf8),name:"Link.txt",kind:"link")}}.disabled(!["http","https"].contains(URL(string:text)?.scheme?.lowercased() ?? ""))
             }
             if let target = model.target {
                 NavigationLink("Import from folder") {
@@ -298,21 +309,21 @@ struct HomeView:View {
                         Text(queuedFile.lastPathComponent).font(.headline)
                         if entry?.kind=="file" && ["heic","heif","jpg","jpeg","png"].contains(queuedFile.pathExtension.lowercased()){
                             Button("Resize for clipboard") {
-                                model.run {
+                                model.performAction {
                                     let data=try Data(contentsOf:queuedFile,options:.mappedIfSafe)
                                     let image=try ClipboardImage.decode(data,limit:12_000_000,reduce:true)
-                                    try model.data(ClipboardImage.png(image,reduce:true),name:"Photo.png",kind:"clipboard")
+                                    try model.enqueueData(ClipboardImage.png(image,reduce:true),name:"Photo.png",kind:"clipboard")
                                 }
                             }.buttonStyle(.bordered).disabled(!bound || model.busy)
                         }
                         if let decision=entry?.decision {Text(decision.explanation).foregroundStyle(.secondary)}
                         if !bound {Text(DeliveryFailure.wrongTarget.explanation).font(.caption)}
-                        Button {model.send(queuedFile,again:entry?.decision != nil)} label:{
+                        Button {model.sendQueuedFile(queuedFile,again:entry?.decision != nil)} label:{
                             Label(entry?.decision == nil ? String(localized:"Send"):String(localized:"Send again"),systemImage:"arrow.up.circle.fill")
                                 .frame(minHeight:44)
                         }.disabled(model.target==nil || model.busy || !bound)
                     }
-                    .swipeActions {Button("Delete",role:.destructive){model.run { let lease=try QueueLease(queuedFile);defer{withExtendedLifetime(lease){}}
+                    .swipeActions {Button("Delete",role:.destructive){model.performAction { let lease=try QueueLease(queuedFile);defer{withExtendedLifetime(lease){}}
                         try FileManager.default.removeItem(at:queuedFile.deletingLastPathComponent()) }}.disabled(model.busy)}
                 }
             }
@@ -321,24 +332,24 @@ struct HomeView:View {
                     VStack(alignment:.leading){
                         Text(offer.name)
                         HStack{
-                            Button("Accept"){model.run{
-                                let client=try model.client();defer{client.close()}
+                            Button("Accept"){model.performAction{
+                                let client=try model.makeClient();defer{client.close()}
                                 let received=try await client.receive(offer)
                                 guard model.target == client.target else { throw DeliveryFailure.wrongTarget }
-                                model.last=received;receivedKind=offer.kind;receivedLink=nil
+                                model.lastReceivedFile=received;receivedKind=offer.kind;receivedLink=nil
                                 if offer.kind=="link",let url=URL(string:try String(contentsOf:received,encoding:.utf8)),
                                    ["https","http"].contains(url.scheme?.lowercased() ?? ""),url.host != nil,
                                    url.user==nil,url.password==nil {receivedLink=url}
                                 model.status=String(localized:"Delivered")
                             }}
-                            Button("Decline"){model.run{
-                                let client=try model.client();defer{client.close()}
+                            Button("Decline"){model.performAction{
+                                let client=try model.makeClient();defer{client.close()}
                                 _=try await client.command("decline/"+offer.id)
                             }}
                         }.buttonStyle(.bordered)
                     }
                 }
-                if let url=model.last {
+                if let url=model.lastReceivedFile {
                     if receivedKind=="clipboard" {
                         Button("Copy"){
                             if url.pathExtension.lowercased()=="png",let image=UIImage(contentsOfFile:url.path) {
@@ -350,7 +361,7 @@ struct HomeView:View {
                         Text(link.absoluteString).font(.caption)
                         Button("Open"){openURL(link)}
                         Button("Copy"){UIPasteboard.general.url=link}
-                        Button("Decline"){model.last=nil;receivedLink=nil}
+                        Button("Decline"){model.lastReceivedFile=nil;receivedLink=nil}
                     }else {ShareLink(item:url)}
                 }
             }
@@ -359,7 +370,7 @@ struct HomeView:View {
             model.pending=[]
             guard scene == .active else { return }
             var failures = 0
-            guard let client=try? model.client() else {return}
+            guard let client=try? model.makeClient() else {return}
             defer {client.close()}
             while !Task.isCancelled{
                 if scene == .active {
@@ -378,21 +389,21 @@ struct HomeView:View {
             }
         }
         .fileImporter(isPresented:$picker,allowedContentTypes:[.item],allowsMultipleSelection:true){ result in
-            model.run { for url in try result.get() {
+            model.performAction { for url in try result.get() {
                 let access=url.startAccessingSecurityScopedResource()
                 defer {if access {url.stopAccessingSecurityScopedResource()}}
-                try model.stage(url)
+                try model.enqueueFile(url)
             }}
         }
         .onChange(of:photo){_,item in
             guard let item else {return}
             photo=nil
-            model.run {
-                guard let raw=try await item.loadTransferable(type:Data.self) else {throw BridgeError.invalid}
-                originalPhoto=raw
+            model.performAction {
+                guard let photoData=try await item.loadTransferable(type:Data.self) else {throw BridgeError.invalid}
+                originalPhoto=photoData
                 originalName="Photo."+(item.supportedContentTypes.first?.preferredFilenameExtension ?? "heic")
                 do {
-                    pages=[try ClipboardImage.decode(raw,limit:12_000_000,reduce:false)]
+                    pages=[try ClipboardImage.decode(photoData,limit:12_000_000,reduce:false)]
                     editing=true
                 } catch DeliveryFailure.tooLarge {resizeChoice=true}
             }
@@ -402,16 +413,16 @@ struct HomeView:View {
         .sheet(isPresented:$editing){editor}
         .confirmationDialog("Large photo",isPresented:$resizeChoice){
             Button("Resize for clipboard"){
-                model.run {
+                model.performAction {
                     guard let originalPhoto else {throw DeliveryFailure.invalid}
                     pages=[try ClipboardImage.decode(originalPhoto,limit:12_000_000,reduce:true)]
                     editing=true
                 }
             }
             Button("Send original file"){
-                model.run {
+                model.performAction {
                     guard let originalPhoto else {throw DeliveryFailure.invalid}
-                    try model.data(originalPhoto,name:originalName,kind:"file")
+                    try model.enqueueData(originalPhoto,name:originalName,kind:"file")
                 }
             }
             Button("Cancel",role:.cancel){originalPhoto=nil}
@@ -435,23 +446,23 @@ struct HomeView:View {
                 TextField("File name",text:$pageName)
                 Slider(value:$quality,in:0.3...1).accessibilityLabel("Quality")
                 if let first=pages.first {
-                    Button("PNG · Send to clipboard"){model.run{
+                    Button("PNG · Send to clipboard"){model.performAction{
                         do {
-                            try model.data(ClipboardImage.png(first),name:"Photo.png",kind:"clipboard")
+                            try model.enqueueData(ClipboardImage.png(first),name:"Photo.png",kind:"clipboard")
                             editing=false
                         } catch DeliveryFailure.tooLarge {reducePNG=true}
                     }}
                     .confirmationDialog("Large photo",isPresented:$reducePNG){
                         Button("Resize for clipboard"){
-                            model.run {
-                                try model.data(ClipboardImage.png(first,reduce:true),name:"Photo.png",kind:"clipboard")
+                            model.performAction {
+                                try model.enqueueData(ClipboardImage.png(first,reduce:true),name:"Photo.png",kind:"clipboard")
                                 editing=false
                             }
                         }
                         Button("Send original file"){
-                            model.run {
-                                if let originalPhoto {try model.data(originalPhoto,name:originalName,kind:"file")}
-                                else if let png=first.pngData(){try model.data(png,name:"Photo.png",kind:"file")}
+                            model.performAction {
+                                if let originalPhoto {try model.enqueueData(originalPhoto,name:originalName,kind:"file")}
+                                else if let png=first.pngData(){try model.enqueueData(png,name:"Photo.png",kind:"file")}
                                 else {throw DeliveryFailure.invalid}
                                 editing=false
                             }
@@ -460,16 +471,16 @@ struct HomeView:View {
                     }
                     if let originalPhoto {
                         Button("Send original file"){
-                            model.run {try model.data(originalPhoto,name:originalName,kind:"file");editing=false}
+                            model.performAction {try model.enqueueData(originalPhoto,name:originalName,kind:"file");editing=false}
                         }
                     }
-                    Button("JPEG · File"){model.run{
+                    Button("JPEG · File"){model.performAction{
                         guard let data=first.jpegData(compressionQuality:quality) else {throw BridgeError.invalid}
-                        try model.data(data,name:"Photo.jpg",kind:"file")
+                        try model.enqueueData(data,name:"Photo.jpg",kind:"file")
                     };editing=false}
                     Button("Create PDF"){
                         let images=pages
-                        model.run {
+                        model.performAction {
                             guard !pageName.isEmpty,!pageName.contains("/"),!pageName.hasPrefix(".") else {throw BridgeError.invalid}
                             let url=URL.temporaryDirectory.appending(path:pageName+".pdf")
                             let bounds=CGRect(x:0,y:0,width:595,height:842)
@@ -482,7 +493,7 @@ struct HomeView:View {
                                     reduced.draw(in:CGRect(x:(595-width)/2,y:(842-height)/2,width:width,height:height))
                                 }}
                             }
-                            try model.stage(url);try? FileManager.default.removeItem(at:url)
+                            try model.enqueueFile(url);try? FileManager.default.removeItem(at:url)
                         }
                         editing=false
                     }

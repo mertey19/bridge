@@ -56,10 +56,10 @@ struct TouchSurface: UIViewRepresentable {
                 guard abs(delta.y) >= 14 else { return }
                 surface.send("scroll", ["y": delta.y < 0 ? -120 : 120])
             } else {
-                let x = Int((delta.x * surface.sensitivity).rounded())
-                let y = Int((delta.y * surface.sensitivity).rounded())
-                guard x != 0 || y != 0 else { return }
-                surface.send("move", ["x": max(-500,min(500,x)), "y": max(-500,min(500,y))])
+                let deltaX = Int((delta.x * surface.sensitivity).rounded())
+                let deltaY = Int((delta.y * surface.sensitivity).rounded())
+                guard deltaX != 0 || deltaY != 0 else { return }
+                surface.send("move", ["x": max(-500,min(500,deltaX)), "y": max(-500,min(500,deltaY))])
             }
             lastUpdate = now
             gesture.setTranslation(.zero, in: gesture.view)

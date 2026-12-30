@@ -46,10 +46,10 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
             guard data.count>=MemoryLayout<sockaddr_in>.size else{return nil}
             let address=data.withUnsafeBytes{$0.loadUnaligned(as:sockaddr_in.self)}
             guard address.sin_family==AF_INET else{return nil}
-            var ip=address.sin_addr
-            var result=[CChar](repeating:0,count:Int(INET_ADDRSTRLEN))
-            guard inet_ntop(AF_INET,&ip,&result,socklen_t(INET_ADDRSTRLEN)) != nil else{return nil}
-            return String(cString:result)
+            var ipv4Address=address.sin_addr
+            var addressBuffer=[CChar](repeating:0,count:Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET,&ipv4Address,&addressBuffer,socklen_t(INET_ADDRSTRLEN)) != nil else{return nil}
+            return String(cString:addressBuffer)
         }
         for address in candidates.prefix(4) {
             found?(String(service.name.dropFirst(7)),address,service.port,epoch)
