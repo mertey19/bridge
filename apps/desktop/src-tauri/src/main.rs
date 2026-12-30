@@ -1,0 +1,184 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use bridge_transport::DesktopService;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    Emitter, Manager, State,
+};
+#[derive(Default)]
+struct PendingDrop {
+    id: u64,
+    paths: Vec<PathBuf>,
+}
+use tauri_plugin_autostart::ManagerExt;
+
+#[tauri::command]
+async fn bridge(
+    request: Value,
+    app: tauri::AppHandle,
+    service: State<'_, Arc<DesktopService>>,
+) -> Result<Value, String> {
+    bridge_core::validate_command(&request)?;
+    let runtime = Arc::clone(service.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let pin = request["pin"].as_str().unwrap_or_default();
+        match request["action"].as_str().unwrap_or_default() {
+            "folderPick" => Ok(json!({"dir":bridge_platform::choose_folder()?})),
+            "pick" | "dropped" => {
+                let files = if request["action"] == "pick" {
+                    bridge_platform::choose_files()?
+                } else {
+                    let state = app.state::<Mutex<PendingDrop>>();
+                    let mut batch = state.lock().map_err(|_| "BUSY")?;
+                    if request["batch"].as_u64() != Some(batch.id) || batch.paths.is_empty() {
+                        return Err("EXPIRED".into());
+                    }
+                    std::mem::take(&mut batch.paths)
+                };
+                for file in files {
+                    bridge_core::validate_local_path(&file, false)?;
+                    let name = file.file_name().and_then(|s| s.to_str()).ok_or("INVALID")?;
+                    runtime.upload(
+                        pin,
+                        name,
+                        "file",
+                        std::fs::File::open(&file).map_err(|_| "DENIED")?.into(),
+                    )?;
+                }
+                Ok(json!({}))
+            }
+            "text" => {
+                let kind = request["kind"].as_str().ok_or("INVALID")?;
+                if !matches!(kind, "clipboard" | "link") {
+                    return Err("DENIED".into());
+                }
+                runtime.upload(
+                    pin,
+                    "Bridge.txt",
+                    kind,
+                    request["text"].as_str().ok_or("INVALID")?.to_owned().into(),
+                )
+            }
+            "tray" => {
+                let result = runtime.send(request.clone())?;
+                app.state::<AtomicBool>()
+                    .store(request["value"] == true, Ordering::Relaxed);
+                Ok(result)
+            }
+            "state" => {
+                let mut current = runtime.send(request)?;
+                current["startup"] = json!(app.autolaunch().is_enabled().unwrap_or(false));
+                Ok(current)
+            }
+            "startup" => {
+                let auto = app.autolaunch();
+                (if request["value"] == true {
+                    auto.enable()
+                } else {
+                    auto.disable()
+                })
+                .map_err(|_| "DENIED")?;
+                Ok(json!({}))
+            }
+            "exit" => {
+                app.exit(0);
+                Ok(json!({}))
+            }
+            _ => runtime.send(request),
+        }
+    })
+    .await
+    .map_err(|_| "UNAVAILABLE".to_string())?
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .manage(AtomicBool::new(false))
+        .manage(Mutex::new(PendingDrop::default()))
+        .setup(|app| {
+            let entry = app
+                .path()
+                .resource_dir()?
+                .join("runtime/apps/desktop/server.mjs");
+            let service = DesktopService::launch(&entry).map_err(std::io::Error::other)?;
+            let initial = service
+                .send(json!({"action":"state"}))
+                .map_err(std::io::Error::other)?;
+            app.state::<AtomicBool>()
+                .store(initial["tray"] == true, Ordering::Relaxed);
+            app.manage(Arc::new(service));
+            let show = MenuItem::with_id(app, "show", "Bridge", true, None::<&str>)?;
+            let send = MenuItem::with_id(app, "send", "Dosya gönder", true, None::<&str>)?;
+            let stop = MenuItem::with_id(app, "stop", "Kontrolü durdur", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Tam çıkış", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &send, &stop, &quit])?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" | "send" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                            if event.id.as_ref() == "send" {
+                                let _ = window.emit("bridge-send", ());
+                            }
+                        }
+                    }
+                    "stop" => {
+                        let _ = app
+                            .state::<Arc<DesktopService>>()
+                            .send(json!({"action":"stop"}));
+                    }
+                    "quit" => app.exit(0),
+                    _ => (),
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                let queue = window.state::<Mutex<PendingDrop>>();
+                if let Ok(mut batch) = queue.lock() {
+                    batch.id = batch.id.wrapping_add(1);
+                    batch.paths = paths.iter().take(129).cloned().collect();
+                    if paths.len() > 128
+                        || paths
+                            .iter()
+                            .any(|file| bridge_core::validate_local_path(file, false).is_err())
+                    {
+                        batch.paths.clear();
+                    }
+                    let names: Vec<_> = batch
+                        .paths
+                        .iter()
+                        .filter_map(|p| p.file_name())
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .collect();
+                    let _ = window.emit("bridge-drop", json!({"batch":batch.id,"names":names}));
+                };
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<AtomicBool>().load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0)
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![bridge])
+        .build(tauri::generate_context!())
+        .expect("Bridge runtime")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Arc<DesktopService>>().shutdown()
+            }
+        });
+}

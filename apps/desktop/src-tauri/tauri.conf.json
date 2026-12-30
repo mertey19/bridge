@@ -1,0 +1,8 @@
+{
+ "$schema":"https://schema.tauri.app/config/2",
+ "productName":"Bridge","version":"1.0.0-alpha.1","identifier":"org.bridgelocal.desktop",
+ "build":{"frontendDist":"../dist"},
+ "app":{"windows":[{"label":"main","title":"Bridge","width":1080,"height":760,"minWidth":360,"minHeight":560,"dragDropEnabled":true}],
+ "security":{"csp":"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'","capabilities":["main"]}},
+ "bundle":{"active":true,"targets":"all","icon":["icons/icon.ico","icons/icon.png"],"resources":{"../../../out/runtime/":"runtime/"}}
+}
