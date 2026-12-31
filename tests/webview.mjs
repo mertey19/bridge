@@ -1,9 +1,12 @@
+import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import net from 'node:net'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
 export async function webviewLaunch(profile) {
+  fs.mkdirSync(profile, { recursive: true })
   const reservation = net.createServer().listen(0, '127.0.0.1')
   await once(reservation, 'listening')
   const { port } = reservation.address()
@@ -15,6 +18,8 @@ export async function webviewLaunch(profile) {
         '--remote-debugging-address=127.0.0.1',
         '--remote-debugging-port=' + port,
         '--disable-background-networking',
+        '--disable-gpu',
+        '--no-first-run',
         '--disable-sync',
         '--disable-component-update',
       ].join(' '),
@@ -32,6 +37,22 @@ export async function webviewLaunch(profile) {
         if (version?.webSocketDebuggerUrl)
           return chromium.connectOverCDP(endpoint, { timeout: 10000 })
         await sleep(200)
+      }
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        console.error('WebView profile populated:', fs.readdirSync(profile).length > 0)
+        const inspect =
+          'Get-Process -Id ' +
+          child.pid +
+          ' | Select-Object Name,SessionId,Responding,MainWindowTitle; Get-CimInstance Win32_Process -Filter "ParentProcessId=' +
+          child.pid +
+          '" | Format-Table Name,SessionId,ProcessId'
+        console.error(
+          execFileSync('powershell.exe', ['-NoProfile', '-Command', inspect], {
+            windowsHide: true,
+            encoding: 'utf8',
+            timeout: 8000,
+          }),
+        )
       }
       throw Error('WebView2 did not open the test endpoint on port ' + port + ' within 45s')
     },

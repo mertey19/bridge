@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { webviewLaunch } from './webview.mjs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import fs from 'node:fs'
@@ -141,7 +141,19 @@ test(
       await click('Remote')
       await click('Media')
       await click('Volume level')
-      await page.getByText(/^Volume [0-9]+%/).waitFor()
+      const audio = spawnSync(path.resolve('crates/platform/Volume.exe'), ['volume'], {
+        windowsHide: true,
+      })
+      assert.ifError(audio.error)
+      if (audio.status === 0) await page.getByText(/^Volume [0-9]+%/).waitFor()
+      else {
+        assert.equal(audio.status, 1)
+        await page
+          .locator('dialog')
+          .getByText('Currently unavailable.', { exact: true })
+          .waitFor()
+        context.diagnostic('No Windows audio endpoint. Verified the unavailable response.')
+      }
       await click('Presentation')
       await page.screenshot({ path: 'docs/evidence/tauri-remote.png' })
       await click('Close')
@@ -175,7 +187,7 @@ test(
       assert.equal(child.exitCode, 0)
       await assert.rejects(peer.call(pin, 'hello'), /OFFLINE/)
       context.diagnostic(
-        'PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media volume read, remote hidden on revocation, peer revoked and listener closed.',
+        'PDF bytes and Turkish text matched, preview left directory empty, sync verified and old content recovered after forgetting the peer, media response checked, remote hidden on revocation, peer revoked and listener closed.',
       )
     } finally {
       await browser?.close().catch(() => {})

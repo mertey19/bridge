@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-2022, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +68,10 @@ jobs:
             $install = Start-Process -FilePath $bootstrap -ArgumentList '/silent','/install' -WindowStyle Hidden -Wait -PassThru
             if ($install.ExitCode -ne 0){throw "WebView2 setup failed ($($install.ExitCode))"}
           }
+          $runtime = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe","$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (!$runtime) {throw 'Installed WebView2 runtime was not found'}
+          Write-Host "WebView2 $($runtime.VersionInfo.FileVersion)"
+          $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $runtime.Directory.FullName
           npm run native:stage
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           npm run native:build
