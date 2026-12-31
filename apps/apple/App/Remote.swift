@@ -77,15 +77,23 @@ struct SystemMonitorView:View {
 }
 struct RemoteControlView:View {
     @ObservedObject var model:BridgeModel
-    @State var mode="media",label="",text="",session=""
-    @State var active=false,drag=false,connected=false,canSeek=false
+    @State var mode = "media"
+    @State var label = ""
+    @State var text = ""
+    @State var session = ""
+    @State var active = false
+    @State var drag = false
+    @State var connected = false
+    @State var canSeek = false
     @State private var textOnly = false
     @State private var start:Date?
     @State private var slideNumber:Int?
     @State private var blackScreen=false
     @State private var playbackBusy=false
     @State private var playerKey:String?
-    @State private var canToggle=true, canNext=true, canPrevious=true
+    @State private var canToggle = true
+    @State private var canNext = true
+    @State private var canPrevious = true
     @State private var feedbackCount=0
     @AppStorage("slideFeedback") private var slideFeedback=true
     @State private var motionPending = false

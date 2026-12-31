@@ -149,8 +149,12 @@ struct HomeView:View {
     private enum Tab: Hashable { case send, remote, monitor, devices }
     @State private var tab: Tab = .send
     @Environment(\.scenePhase) var scene
-    @State var code="",text=""
-    @State var picker=false,scanner=false,camera=false,qr=false
+    @State var code = ""
+    @State var text = ""
+    @State var picker = false
+    @State var scanner = false
+    @State var camera = false
+    @State var qr = false
     @State var photo:PhotosPickerItem?
     @State var pages:[UIImage]=[]
     @State private var originalPhoto: Data?
