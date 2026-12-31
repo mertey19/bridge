@@ -1,12 +1,16 @@
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import net from 'node:net'
+import path from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
 export async function webviewLaunch(profile) {
-  fs.mkdirSync(profile, { recursive: true })
+  // The hosted runner owns the WebView cache. Edge may hold it open after Bridge exits.
+  if (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_TEMP)
+    profile = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'bridge-webview-'))
+  else fs.mkdirSync(profile, { recursive: true })
   const reservation = net.createServer().listen(0, '127.0.0.1')
   await once(reservation, 'listening')
   const { port } = reservation.address()
