@@ -69,3 +69,8 @@ Preview approval is single-use. Recheck the share, file identities, paths and cu
 | OFFLINE, UNAVAILABLE | Connection or platform service unavailable |
 
 A structured error can be `{"v":1,"error":"DENIED"}`. Check the job status and receipt before reporting delivery. [Safari and Shortcuts](APPLE.md) use separate authentication on port 47362.
+## PowerPoint presenter view
+
+The Windows host accepts `op: "preview"` on the existing `presentation` route. The peer requires both `presentation` and `presenter` before and after the helper runs. Granting control alone does not allow reading slide contents. The foreground and replay checks apply to previews too.
+
+A successful response carries the presentation status, aspect ratio, current and optional next JPEG as base64 in `image` and `next`, and the current notes body in `notes`. Each JPEG is capped at 79,000 bytes. The helper limits notes to 2,048 UTF-16 code units plus an optional ellipsis and removes the temporary export after reading it. The normal 256 KiB response limit applies.

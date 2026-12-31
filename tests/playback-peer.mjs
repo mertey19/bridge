@@ -24,6 +24,10 @@ try {
     })
   await assert.rejects(send('status'), /DENIED/)
   receiver.permissions(sender.keys.pin, [mode])
+  if (mode === 'presentation') {
+    await assert.rejects(send('preview'), /DENIED/)
+    receiver.permissions(sender.keys.pin, [mode, 'presenter'])
+  }
   await assert.rejects(send('next', randomUUID(), Date.now() - 60000), /EXPIRED/)
   for await (const operation of requests) {
     if (operation === 'quit') break

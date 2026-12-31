@@ -4,7 +4,7 @@
   "chunk": 262144,
   "batch": 4194304,
   "maxFile": 17179869184,
-  "permissions": ["file", "clipboard", "link", "folder", "media", "presentation", "monitor", "input"],
+  "permissions": ["file", "clipboard", "link", "folder", "media", "presentation", "presenter", "monitor", "input"],
   "errors": [
     "VERSION",
     "IDENTITY",

@@ -58,6 +58,13 @@ function Invoke-BridgeSlideTest {
       Write-Output 'Laser shown without focus change'
       return
     }
+    if ($Operation -eq 'preview') {
+      if (!$reply.image -or !$reply.next -or $reply.notes -notmatch 'Private note 1'){throw 'Missing preview or speaker notes'}
+      foreach($encoded in @($reply.image,$reply.next)){
+        $jpeg=[Convert]::FromBase64String($encoded)
+        if ($jpeg.Length -gt 79000 -or $jpeg[0] -ne 255 -or $jpeg[1] -ne 216){throw 'Invalid slide thumbnail'}
+      }
+    }
     if ($reply.name -ne $deck.Name){throw 'Wrong presentation target'}
     if ($Operation -ne 'exit' -and $reply.slide -ne $powerPoint.SlideShowWindows.Item(1).View.CurrentShowPosition) {throw 'Wrong position'}
     if ($Operation -eq 'exit' -and $reply.running){throw 'Unexpected running state'}
@@ -86,6 +93,7 @@ try {
     $title=$slide.Shapes.AddTextbox(1,96,120,580,100)
     $title.TextFrame.TextRange.Text="Bridge - acceptance test $slideNumber"
     $title.TextFrame.TextRange.Font.Size=32
+    $slide.NotesPage.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text="Private note $slideNumber"
   }
   $powerPointProcessId=(Get-Process -Name POWERPNT).Id
   $deck.SlideShowSettings.ShowType=1
@@ -141,6 +149,7 @@ Write-Output "GetActiveObject HWND=$($office.HWND) shows=$($office.SlideShowWind
   Start-Sleep -Milliseconds 400
   Set-BridgeTestFocus $showHandle 'slide show'
   if ($window.View.CurrentShowPosition -ne 1){throw 'initial slide'}
+  Invoke-BridgeSlideTest preview $true
   Invoke-BridgeSlideTest laser $true
   Invoke-BridgeSlideTest next $true
   if ($window.View.CurrentShowPosition -ne 2){throw 'next'}

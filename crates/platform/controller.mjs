@@ -29,7 +29,7 @@ export async function controlPlayback(mode, operation, expectedPlayer) {
   check(
     (mode === 'media'
       ? ['toggle', 'next', 'previous', 'status', 'forward', 'rewind', ...volumeOperations]
-      : ['start', 'next', 'previous', 'exit', 'black', 'status']
+      : ['start', 'next', 'previous', 'exit', 'black', 'status', 'preview']
     ).includes(operation),
   )
   if (process.platform === 'win32') {
@@ -70,6 +70,7 @@ export async function controlPlayback(mode, operation, expectedPlayer) {
       throw Error('UNAVAILABLE')
     }
   }
+  check(operation !== 'preview', 'UNSUPPORTED')
   check(process.platform === 'darwin', 'UNAVAILABLE')
   if (mode === 'media' && volumeOperations.includes(operation)) {
     const action = {
@@ -174,6 +175,8 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
   check(commandTimes.size < 400 && !commandTimes.has(command.id), 'CONFLICT')
   commandTimes.set(command.id, Date.now())
   if (mode !== 'input') {
+    const preview = mode === 'presentation' && command.op === 'preview'
+    if (preview) peer.peer(pin, 'presenter')
     // Do not queue a second keypress behind a slow player.
     check(!playbackInProgress.has(peer), 'BUSY')
     playbackInProgress.add(peer)
@@ -183,6 +186,7 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
           ? await pointAtSlide(peer, pin, command)
           : await controlPlayback(mode, command.op, command.player)
       peer.peer(pin, mode)
+      if (preview) peer.peer(pin, 'presenter')
       return result
     } finally {
       playbackInProgress.delete(peer)

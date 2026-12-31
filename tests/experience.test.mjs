@@ -160,6 +160,16 @@ test('Presentation commands validate coordinates before starting a helper', asyn
   await assert.rejects(handleRemoteCommand(receiver, pin, 'presentation', command), /INVALID/)
 })
 
+test('Slide previews require both permissions, including after revocation', async (context) => {
+  const { receiver, pin } = await pair(context)
+  for (const permissions of [['presentation'], ['presenter'], []]) {
+    receiver.permissions(pin, ['presentation', 'presenter'])
+    receiver.permissions(pin, permissions)
+    const request = { id: randomUUID(), at: Date.now(), op: 'preview' }
+    await assert.rejects(handleRemoteCommand(receiver, pin, 'presentation', request), /DENIED/)
+  }
+})
+
 test('Rolling throughput uses monotonic offsets and expires on completion', () => {
   const peer = { samples: new Map() }
   const job = { id: randomUUID(), status: 'receiving', offset: 0 }
