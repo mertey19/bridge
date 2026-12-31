@@ -403,16 +403,20 @@ export async function reconcileShare(peer, pin, remoteRevision) {
     return
   }
   if (watch.remote === remoteRevision && Date.now() - watch.checked < 120000) return
-  const localRevision = watch.rev
   watch.busy = true
   try {
     const shareConfig = requireActiveShare(peer, pin)
     if (shareConfig.mode === 'source') return
-    const plan = await planChanges(peer, pin, shareConfig, false)
-    if (localRevision === watch.rev) {
+    // A filesystem event during a scan invalidates its snapshot. Retry once on the new revision.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const localRevision = watch.rev
+      const plan = await planChanges(peer, pin, shareConfig, false)
+      if (peer.watches.get(pin) !== watch || busyPeers.has(peer)) return
+      if (localRevision !== watch.rev) continue
       watch.count = plan.rows.length
       watch.checked = Date.now()
       watch.remote = remoteRevision
+      break
     }
   } catch {
     watch.count = null

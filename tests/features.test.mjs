@@ -217,8 +217,12 @@ test('live socket features', async (context) => {
       await manageShare(rightPeer, { pin: leftPin, folder: right, op: 'select', mode: 'receive' })
       const expectChangeCount = async (count) => {
         await rightPeer.call(leftPin, 'hello')
-        for (let attempt = 0; attempt < 50 && rightPeer.watches.get(leftPin)?.busy; attempt++)
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const watch = rightPeer.watches.get(leftPin)
+          if (!watch || (!watch.busy && watch.count !== null)) break
           await new Promise((resolve) => setTimeout(resolve, 40))
+          if (!watch.busy && watch.checked === 0) await rightPeer.call(leftPin, 'hello')
+        }
         assert.equal(rightPeer.state().peers.find((peer) => peer.pin === leftPin).changes, count)
       }
       await expectChangeCount(0)
