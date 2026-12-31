@@ -224,6 +224,17 @@ struct RemoteControlView:View {
                             .accessibilityLabel(blackScreen ? String(localized:"Restore"):String(localized:"Black out"))
                             Button("Exit",role:.destructive){sendCommand("exit")}
                         }
+                        GeometryReader { area in
+                            Label("Tap to point in PowerPoint", systemImage:"scope")
+                                .frame(maxWidth:.infinity, maxHeight:.infinity)
+                                .background(.red.opacity(0.09), in:RoundedRectangle(cornerRadius:14))
+                                .contentShape(Rectangle())
+                                .onTapGesture { location in
+                                    let x = Int(location.x * 1000 / max(area.size.width, 1))
+                                    let y = Int(location.y * 1000 / max(area.size.height, 1))
+                                    sendCommand("laser", ["x":x, "y":y])
+                                }
+                        }.aspectRatio(16.0 / 9.0, contentMode:.fit)
                         Button("Refresh presentation"){sendCommand("status")}.buttonStyle(.plain)
                         Toggle("Haptics on slide change",isOn:$slideFeedback).font(.subheadline)
                     }else {
