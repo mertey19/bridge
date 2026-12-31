@@ -32,7 +32,7 @@ import javax.net.ssl.X509ExtendedKeyManager;
 import javax.net.ssl.X509TrustManager;
 
 final class BridgeClient {
-    private static final String ALIAS = "BridgeLocal-v1";
+    private static final String ALIAS = "BridgeLocal-client-v1";
     static final int LIMIT = 32 * 1024 * 1024;
     private static final int CHUNK = 262144;
     private final String origin;
@@ -59,7 +59,9 @@ final class BridgeClient {
             generator.initialize(new KeyGenParameterSpec.Builder(ALIAS,
                     KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
                     .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                    // Android's TLS provider passes the precomputed handshake digest to Keystore.
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                            KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                     .setCertificateNotAfter(new Date(System.currentTimeMillis() + 5L * 365 * 86400000))
                     .build());
             generator.generateKeyPair();
