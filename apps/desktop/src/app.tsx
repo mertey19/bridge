@@ -115,6 +115,11 @@ type PairingInvite = { host: string; port: number; token: string; expires: numbe
 type CommandPayload = Record<string, unknown>
 const native = '__TAURI_INTERNALS__' in window
 const mini = native && location.search === '?mini'
+const windowEvents = { target: mini ? 'mini' : 'main' }
+type DropPoint = { x: number; y: number }
+function deviceAtPoint({ x, y }: DropPoint) {
+  return document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-peer]')?.dataset.peer || ''
+}
 const accents = ['Blue', 'Violet', 'Teal', 'Rose'] as const
 const openWindow = (mini: boolean) => invoke('open_window', { mini })
 let session = sessionStorage.getItem('bridge') || ''
@@ -237,35 +242,37 @@ function RemotePanel({ device }: { device: PairedDevice }) {
     async function refreshSlides() {
       if (document.hidden) {
         setSlidePreview(undefined)
-      } else
-        try {
-          const result = await callDesktop('playback', {
-            pin: device.pin,
-            group: 'presentation',
-            op: 'preview',
-          })
-          if (stopped) return
-          setSlidePreview(result)
-          setShowStartedAt((previous) => previous || Date.now())
-          setFeedback((previous) => ({
-            ...previous,
-            presentation: {
-              name: result.name,
-              slide: result.slide,
-              black: result.black,
-              running: true,
-            },
-          }))
-          setNotice('')
-        } catch (cause) {
-          if (stopped) return
-          const reason = cause instanceof Error ? cause.message : String(cause)
-          if (reason !== 'BUSY') {
-            setSlidePreview(undefined)
-            setLivePreview(false)
-            setNotice(statusLabel(reason))
-          }
+        timer = window.setTimeout(refreshSlides, 2200)
+        return
+      }
+      try {
+        const result = await callDesktop('playback', {
+          pin: device.pin,
+          group: 'presentation',
+          op: 'preview',
+        })
+        if (stopped) return
+        setSlidePreview(result)
+        setShowStartedAt((previous) => previous || Date.now())
+        setFeedback((previous) => ({
+          ...previous,
+          presentation: {
+            name: result.name,
+            slide: result.slide,
+            black: result.black,
+            running: true,
+          },
+        }))
+        setNotice('')
+      } catch (cause) {
+        if (stopped) return
+        const reason = cause instanceof Error ? cause.message : String(cause)
+        if (reason !== 'BUSY') {
+          setSlidePreview(undefined)
+          setLivePreview(false)
+          setNotice(statusLabel(reason))
         }
+      }
       timer = window.setTimeout(refreshSlides, 2200)
     }
     void refreshSlides()
@@ -931,25 +938,36 @@ function App() {
   useEffect(() => {
     if (!native) return
     const listeners = [
-      listen<boolean>('bridge-drag', ({ payload }) => setIsDragging(payload)),
+      listen<DropPoint | null>(
+        'bridge-drag',
+        ({ payload }) => {
+          const targetPin = payload ? deviceAtPoint(payload) : ''
+          setDragTargetPin(targetPin)
+          setIsDragging(!!payload && !targetPin)
+        },
+        windowEvents,
+      ),
       listen<{ batch: number; names: string[]; x: number; y: number }>(
         'bridge-drop',
         ({ payload }) => {
-          const target = document
-            .elementFromPoint(payload.x, payload.y)
-            ?.closest<HTMLElement>('[data-peer]')?.dataset.peer
-          if (target) setSelectedPin(target)
+          const targetPin = deviceAtPoint(payload)
+          if (targetPin) setSelectedPin(targetPin)
           setDropBatch(payload)
           setTab('devices')
           if (!payload.names.length) setError(translate('Select up to 128 regular files.'))
         },
+        windowEvents,
       ),
-      listen('bridge-send', () => {
-        setTab('devices')
-        setDialogMode('')
-        setDropBatch(undefined)
-        document.querySelector<HTMLButtonElement>('.drop')?.focus()
-      }),
+      listen(
+        'bridge-send',
+        () => {
+          setTab('devices')
+          setDialogMode('')
+          setDropBatch(undefined)
+          document.querySelector<HTMLButtonElement>('.drop')?.focus()
+        },
+        windowEvents,
+      ),
     ]
     return () => {
       for (const listener of listeners) void listener.then((unsubscribe) => unsubscribe())

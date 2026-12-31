@@ -256,11 +256,12 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(drag) = event {
                 match drag {
-                    tauri::DragDropEvent::Enter { .. } => {
-                        let _ = window.emit_to(window.label(), "bridge-drag", true);
+                    tauri::DragDropEvent::Enter { position, .. } | tauri::DragDropEvent::Over { position } => {
+                        let cursor = position.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+                        let _ = window.emit_to(window.label(), "bridge-drag", json!({"x":cursor.x,"y":cursor.y}));
                     }
                     tauri::DragDropEvent::Leave | tauri::DragDropEvent::Drop { .. } => {
-                        let _ = window.emit_to(window.label(), "bridge-drag", false);
+                        let _ = window.emit_to(window.label(), "bridge-drag", Value::Null);
                     }
                     _ => {}
                 }

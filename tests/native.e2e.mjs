@@ -82,6 +82,26 @@ test(
       await mini.locator('.mini-toolbar [aria-pressed=true]').waitFor({ timeout: 5000 })
       await pinWindow.click()
       await mini.locator('.mini-toolbar [aria-pressed=false]').waitFor({ timeout: 5000 })
+      const emitMiniEvent = async (event, payload) =>
+        mini.evaluate(
+          ({ event, payload }) =>
+            window.__TAURI_INTERNALS__.invoke('plugin:event|emit_to', {
+              target: { kind: 'AnyLabel', label: 'mini' },
+              event,
+              payload,
+            }),
+          { event, payload },
+        )
+      const cardBounds = await mini.locator('.peer').boundingBox()
+      const location = { x: cardBounds.x + 20, y: cardBounds.y + 20 }
+      await emitMiniEvent('bridge-drag', location)
+      await mini.locator('.peer.over').waitFor({ timeout: 4000 })
+      assert.equal(await page.locator('.peer.over,.drop.drag').count(), 0)
+      await emitMiniEvent('bridge-drag', null)
+      await emitMiniEvent('bridge-drop', { batch: 0, names: ['Mini only.txt'], ...location })
+      await mini.getByText('Mini only.txt').waitFor({ timeout: 4000 })
+      assert.equal(await page.getByText('Mini only.txt').count(), 0)
+      await mini.getByRole('button', { name: 'Cancel', exact: true }).click()
       await mini.screenshot({ path: 'docs/evidence/mini.png' })
       await mini.getByRole('button', { name: 'Open Bridge' }).click()
       const file = path.join(root, 'Lab report.pdf')
@@ -171,6 +191,9 @@ test(
         context.diagnostic('No Windows audio endpoint. Verified the unavailable response.')
       }
       await click('Presentation')
+      assert.equal(await button('Live preview').count(), 0)
+      await click('Full screen')
+      await click('Leave full screen')
       await page.screenshot({ path: 'docs/evidence/tauri-remote.png' })
       await click('Close')
       peer.permissions(pin, ['file', 'clipboard', 'folder'])
