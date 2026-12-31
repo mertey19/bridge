@@ -7,7 +7,7 @@ on:
       suite:
         description: Checks to run
         type: choice
-        options: [all, desktop, apple, clipboard]
+        options: [all, desktop, apple, clipboard, android]
         default: all
 permissions:
   contents: read
@@ -20,6 +20,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./scripts/test-clipboard.ps1 -Memory
       - run: ./scripts/test-clipboard.ps1 -HostedRunner
+        env:
+          BRIDGE_RUNNER: ${{ runner.environment }}
+      - run: powershell.exe -NoProfile -STA -File scripts/test-live-clipboard.ps1
         env:
           BRIDGE_RUNNER: ${{ runner.environment }}
   desktop:
@@ -41,7 +44,7 @@ jobs:
           node-version: 24.18.0
       - run: npm ci --no-fund --no-audit
       - if: runner.os == 'Windows'
-        run: ./scripts/verify.ps1
+        run: ./scripts/verify.ps1 -Large
       - if: runner.os == 'macOS'
         run: bash scripts/verify.sh
       - name: Check all seven maintenance cases
@@ -108,6 +111,23 @@ jobs:
             out/Bridge-*.exe
             out/RELEASE.json
             out/SHA256SUMS
+  android:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+      - run: npm ci --no-fund --no-audit
+      - run: bash scripts/android-ci.sh
+        env:
+          BRIDGE_RUNNER: ${{ runner.environment }}
+      - if: failure()
+        run: tail -n 60 .build/emulator.log || true
   apple:
     if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'apple'
     runs-on: macos-latest
