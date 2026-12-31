@@ -63,6 +63,16 @@ test(
       const senderPage = await openDesktopPage(senderDesktop),
         receiverPage = await openDesktopPage(receiverDesktop)
       await senderPage.screenshot({ path: 'docs/evidence/desktop.png' })
+      await senderPage.getByRole('button', { name: /Scan code/ }).click()
+      await senderPage
+        .getByText('Scan the QR code or paste the invitation on the other device.')
+        .waitFor()
+      await senderPage.getByRole('button', { name: 'Settings', exact: true }).click()
+      for (const theme of ['Dark', 'Light', 'System']) {
+        await senderPage.getByRole('button', { name: theme, exact: true }).click()
+        await senderPage.locator('html[data-theme="' + theme.toLowerCase() + '"]').waitFor()
+      }
+      await senderPage.getByRole('button', { name: 'Devices', exact: true }).click()
       await senderPage.getByText('Connect your first device').click()
       await senderPage.getByText('Create QR code').click()
       const invitation = await senderPage.getByLabel('Invitation').inputValue()
@@ -139,6 +149,13 @@ test(
         )
       assert.ok(
         await receiverPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      await senderPage.getByRole('button', { name: 'Notes.txt', exact: true }).click()
+      await senderPage.getByRole('button', { name: 'Preview file', exact: true }).click()
+      await senderPage.locator('.file-preview pre').waitFor()
+      assert.equal(
+        await senderPage.locator('.file-preview pre').textContent(),
+        batch[1].buffer.toString(),
       )
       const link = 'https://example.org/notes?q=42#ölçüm'
       await receiverPage.getByRole('button', { name: 'Send link', exact: true }).click()

@@ -132,6 +132,7 @@ export function explorerQueue(profile) {
           const file = validateLocalPath(current.file)
           check(fs.lstatSync(file).nlink === 1, 'DENIED')
           peer.peer(pin, 'file')
+          check(path.dirname(file).toLowerCase() !== peer.cache.toLowerCase(), 'DENIED')
           await peer.queue(pin, file)
           peer.setting('last', pin)
         }

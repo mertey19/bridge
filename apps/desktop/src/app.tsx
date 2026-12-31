@@ -1309,13 +1309,13 @@ function App() {
                     : translate('Show pairing QR')}
                 </button>
               )}
-              {loopbackOnly && (
+              {loopbackOnly && desktop.suggestedHost === '127.0.0.1' && (
                 <small>
                   {translate('Select a private network interface before connecting your phone.')}
                 </small>
               )}
               {addDeviceButton}
-              {loopbackOnly && (
+              {loopbackOnly && desktop.suggestedHost === '127.0.0.1' && (
                 <button onClick={() => setTab('settings')}>
                   {translate('Set up local network')}
                   <ChevronRight />

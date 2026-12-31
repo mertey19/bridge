@@ -75,6 +75,29 @@ test('File previews require a completed verified transfer and current permission
   assert.throws(() => previewFile(receiver, id), /DENIED/)
 })
 
+test('PNG previews use verified bytes and reject malformed data', async (context) => {
+  const { receiver, pin } = await pair(context)
+  const bytes = fs.readFileSync('apps/desktop/src-tauri/icons/icon.png')
+  for (const data of [bytes, Buffer.from('not a png')]) {
+    const id = randomUUID()
+    receiver.incoming(pin, {
+      id,
+      name: 'test.png',
+      kind: 'file',
+      size: data.length,
+      sha: hashBytes(data),
+    })
+    receiver.control(id, 'accept')
+    await receiver.receive(pin, id, 0, data)
+    if (data === bytes)
+      assert.equal(
+        previewFile(receiver, id).image,
+        'data:image/png;base64,' + bytes.toString('base64'),
+      )
+    else assert.throws(() => previewFile(receiver, id), /INVALID/)
+  }
+})
+
 test(
   'Copying requires two active sessions and rejects expired sessions on the wire',
   { timeout: 15000 },

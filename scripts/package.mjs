@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createPublicKey } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { build } from 'esbuild'
 import { hashFile } from '../crates/core/guard.mjs'
@@ -28,11 +29,15 @@ function buildWindowsHelper(name, target = 'exe', references = []) {
 }
 
 if (isWindows) {
-  const publicKey = process.env.BRIDGE_UPDATE_PUBLIC_KEY
+  const keyData = process.env.BRIDGE_UPDATE_PUBLIC_KEY
     ? fs.readFileSync(process.env.BRIDGE_UPDATE_PUBLIC_KEY, 'utf8')
     : null
-  if (publicKey && !publicKey.startsWith('-----BEGIN PUBLIC KEY-----'))
+  if (keyData && !keyData.startsWith('-----BEGIN PUBLIC KEY-----'))
     throw Error('Expected an Ed25519 public key')
+  const verifier = keyData ? createPublicKey(keyData) : null
+  if (verifier && verifier.asymmetricKeyType !== 'ed25519')
+    throw Error('Expected an Ed25519 public key')
+  const publicKey = verifier?.export({ type: 'spki', format: 'pem' }) ?? null
   buildWindowsHelper('Controller', 'winexe')
   fs.writeFileSync(
     path.join(runtimeDir, 'crates/platform/release.json'),

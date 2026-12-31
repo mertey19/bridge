@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { isUtf8 } from 'node:buffer'
 import { check, hashBytes, validateLocalPath } from './guard.mjs'
-import { validateClipboard } from './clipboard.mjs'
+import { validateClipboardBytes } from './clipboard.mjs'
 
 export function previewFile(peer, id) {
   const transfer = peer.job(id, null, 'in')
@@ -23,7 +23,7 @@ export function previewFile(peer, id) {
     return { text: bytes.toString('utf8') }
   }
   const png = /\.png$/i.test(transfer.name)
-  if (png) validateClipboard(file, transfer.name)
+  if (png) validateClipboardBytes(bytes, transfer.name)
   else validateJpegSize(bytes)
   return { image: 'data:image/' + (png ? 'png' : 'jpeg') + ';base64,' + bytes.toString('base64') }
 }

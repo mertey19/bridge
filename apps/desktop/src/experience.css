@@ -64,9 +64,6 @@
 .intro > button.primary {
   margin-top: 5px;
 }
-.intro > button.primary + small {
-  display: none;
-}
 .intro > button.primary ~ button.primary {
   background: transparent;
   color: var(--blue);
@@ -99,8 +96,8 @@
 .drop.drag .folder-art {
   transform: translateY(-6px) scale(1.06);
 }
-.laser-pad {
-  width: min(100%, 310px);
+.remote .laser-pad {
+  width: min(100%, 365px);
   aspect-ratio: 16/9;
   display: flex;
   margin: 12px auto;
