@@ -77,7 +77,9 @@ export function DevicePortrait({
 export function RateGraph({ rates, label }: { rates: number[]; label: string }) {
   const peak = Math.max(1, ...rates)
   const points = rates
-    .map((rate, index) => [(100 * index) / (rates.length - 1), 27 - (25 * rate) / peak].join(','))
+    .map((rate, sampleIndex) =>
+      [(100 * sampleIndex) / (rates.length - 1), 27 - (25 * rate) / peak].join(','),
+    )
     .join(' ')
   return (
     <svg
@@ -100,7 +102,14 @@ export function RateGraph({ rates, label }: { rates: number[]; label: string }) 
   )
 }
 
-type Activity = { name: string; pin: string; id: string; status: string; dir: string; kind: string }
+type TransferEvent = {
+  name: string
+  pin: string
+  id: string
+  status: string
+  dir: string
+  kind: string
+}
 export function TransferNotice({
   jobs,
   describe,
@@ -108,52 +117,53 @@ export function TransferNotice({
   destination,
   closeLabel,
 }: {
-  jobs: Activity[]
-  describe: (job: Activity) => string
+  jobs: TransferEvent[]
+  describe: (job: TransferEvent) => string
   open: () => void
   destination: (pin: string) => string
   closeLabel: string
 }) {
-  const previous = useRef<Map<string, string> | null>(null)
-  const [event, setEvent] = useState<Activity>()
+  const previousStatuses = useRef<Map<string, string> | null>(null)
+  const [notice, setNotice] = useState<TransferEvent>()
   useEffect(() => {
-    if (previous.current) {
-      const change = jobs.find(
+    if (previousStatuses.current) {
+      const changedTransfer = jobs.find(
         (job) =>
-          previous.current?.get(job.id) !== job.status &&
+          previousStatuses.current?.get(job.id) !== job.status &&
           ['pending', 'done', 'failed'].includes(job.status),
       )
-      if (change) setEvent(change)
+      if (changedTransfer) setNotice(changedTransfer)
     }
-    previous.current = new Map(jobs.map((job) => [job.id, job.status]))
+    previousStatuses.current = new Map(jobs.map((job) => [job.id, job.status]))
   }, [jobs])
   useEffect(() => {
-    if (!event) return
-    const timeout = setTimeout(() => setEvent(undefined), 4500)
+    if (!notice) return
+    const timeout = setTimeout(() => setNotice(undefined), 4500)
     return () => clearTimeout(timeout)
-  }, [event])
-  if (!event || !jobs.some((job) => job.id === event.id && job.status === event.status)) return null
+  }, [notice])
+  if (!notice || !jobs.some((job) => job.id === notice.id && job.status === notice.status))
+    return null
   return (
     <div className="transfer-notice" role="status">
       <button
         onClick={() => {
-          setEvent(undefined)
+          setNotice(undefined)
           open()
         }}
       >
-        {event.status === 'failed' ? (
+        {notice.status === 'failed' ? (
           <CircleAlert />
-        ) : event.status === 'done' ? (
+        ) : notice.status === 'done' ? (
           <CheckCircle2 />
         ) : (
           <ArrowDownToLine />
         )}
         <span>
-          {describe(event)}
-          <span className="notice-peer">{destination(event.pin)}</span>
+          {describe(notice)}
+          <span className="notice-peer">{destination(notice.pin)}</span>
         </span>
       </button>
-      <button aria-label={closeLabel} onClick={() => setEvent(undefined)}>
+      <button aria-label={closeLabel} onClick={() => setNotice(undefined)}>
         <X />
       </button>
     </div>

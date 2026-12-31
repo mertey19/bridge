@@ -47,15 +47,15 @@ private enum FolderAccess {
     static func resolve(_ relative: String, inside root: URL, createParents: Bool) throws -> URL {
         try BridgePath.validate(relative)
         var file = root
-        let parts = relative.components(separatedBy: "/")
-        for (index, part) in parts.enumerated() {
-            file.appendPathComponent(part)
-            let directory = index < parts.count - 1
+        let components = relative.components(separatedBy: "/")
+        for (componentIndex, component) in components.enumerated() {
+            file.appendPathComponent(component)
+            let isParentDirectory = componentIndex < components.count - 1
             if FileManager.default.fileExists(atPath:file.path) {
                 let values = try file.resourceValues(forKeys:[.isSymbolicLinkKey,.isDirectoryKey,.isRegularFileKey])
-                guard values.isSymbolicLink != true, directory ? values.isDirectory == true : values.isRegularFile == true
+                guard values.isSymbolicLink != true, isParentDirectory ? values.isDirectory == true : values.isRegularFile == true
                 else { throw BridgeError.invalid }
-            } else if directory && createParents {
+            } else if isParentDirectory && createParents {
                 try FileManager.default.createDirectory(at:file, withIntermediateDirectories:false)
             }
         }

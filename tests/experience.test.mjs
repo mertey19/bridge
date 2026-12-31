@@ -9,7 +9,7 @@ import { workspace } from './support.mjs'
 import { BridgePeer, preferredAddress } from '../crates/transport/peer.mjs'
 import { hashBytes } from '../crates/core/guard.mjs'
 import { previewFile } from '../crates/core/preview.mjs'
-import { fetchUpdate, newer } from '../crates/platform/updates.mjs'
+import { fetchUpdate, isNewerRelease } from '../crates/platform/updates.mjs'
 import { explorerQueue, startClipboard } from '../crates/platform/windows.mjs'
 import { handleRemoteCommand } from '../crates/platform/controller.mjs'
 
@@ -192,8 +192,8 @@ test('Update channel checks the signature and size before trusting an installer'
     publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
     version: '1.1.1-alpha.1',
   }
-  assert.equal(newer('1.1.1', config.version), true)
-  assert.equal(newer('1.0.10', config.version), false)
+  assert.equal(isNewerRelease('1.1.1', config.version), true)
+  assert.equal(isNewerRelease('1.0.10', config.version), false)
   const bytes = Buffer.from('test installer')
   const manifest = Buffer.from(
     JSON.stringify({ version: '1.2.0', size: bytes.length, sha256: hashBytes(bytes) }),

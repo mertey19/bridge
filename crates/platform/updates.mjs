@@ -9,13 +9,15 @@ import { readBody } from '../transport/tls.mjs'
 export const installerName = 'Bridge-Tauri-Setup-x64-unsigned.exe'
 const feed = 'https://github.com/mertey19/bridge/releases/latest/download/'
 const stable = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/
-export function newer(version, current) {
-  check(stable.test(version) && stable.test(current.split('-')[0]))
-  const installed = current.split('-')[0].split('.').map(Number)
-  for (const [index, value] of version.split('.').map(Number).entries()) {
-    if (value !== installed[index]) return value > installed[index]
+export function isNewerRelease(candidateVersion, installedVersion) {
+  const installedBase = installedVersion.split('-')[0]
+  check(stable.test(candidateVersion) && stable.test(installedBase))
+  const installed = installedBase.split('.').map(Number)
+  const candidate = candidateVersion.split('.').map(Number)
+  for (const [position, component] of candidate.entries()) {
+    if (component !== installed[position]) return component > installed[position]
   }
-  return current.includes('-')
+  return installedVersion.includes('-')
 }
 
 export async function fetchUpdate(config, signal, request = fetch) {
@@ -37,7 +39,7 @@ export async function fetchUpdate(config, signal, request = fetch) {
   const signature = await get('bridge-windows.sig', 64)
   check(signature.length === 64 && verify(null, manifest, key, signature), 'IDENTITY')
   const { version, sha256, size } = JSON.parse(manifest)
-  if (!newer(version, config.version)) return null
+  if (!isNewerRelease(version, config.version)) return null
   check(Number.isSafeInteger(size) && size > 0 && size <= 200 * 1024 * 1024, 'TOO_LARGE')
   const bytes = await get(installerName, size)
   check(bytes.length === size && hashBytes(bytes) === sha256, 'INTEGRITY')

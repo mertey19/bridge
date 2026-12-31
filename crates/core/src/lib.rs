@@ -72,10 +72,10 @@ pub fn validate_local_path(path: &std::path::Path, expect_directory: bool) -> Re
     if !path.is_absolute() || path.parent().is_none() {
         return Err("DENIED".into());
     }
-    for (index, ancestor) in path.ancestors().enumerate() {
+    for (depth, ancestor) in path.ancestors().enumerate() {
         let metadata = ancestor.symlink_metadata().map_err(|_| "DENIED")?;
         if metadata.is_symlink()
-            || (index == 0
+            || (depth == 0
                 && (if expect_directory {
                     !metadata.is_dir()
                 } else {
