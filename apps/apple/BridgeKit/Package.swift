@@ -2,7 +2,7 @@
 import PackageDescription
 let package = Package(
     name: "BridgeKit", platforms: [.iOS(.v17)],
-    products: [.library(name: "BridgeKit", targets: ["BridgeKit"])],
+    products: [.library(name: "BridgeKit", type: .dynamic, targets: ["BridgeKit"])],
     dependencies: [
         .package(url: "https://github.com/apple/swift-certificates.git", from: "1.6.0"),
         .package(url: "https://github.com/apple/swift-asn1.git", from: "1.3.0"),

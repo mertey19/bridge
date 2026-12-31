@@ -115,6 +115,7 @@ struct RemoteControlView:View {
                 let response=try await client.command(commandMode,payload)
                 guard commandMode==mode, client.target==model.target, currentSession==session else {return}
                 connected=true
+                if operation == "laser" { return }
                 if commandMode=="media", let player=response["player"] as? String {
                     playerKey=player
                     canToggle=response["canToggle"] as? Bool ?? true
