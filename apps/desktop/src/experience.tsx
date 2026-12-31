@@ -1,0 +1,140 @@
+import { useEffect, useRef, useState } from 'react'
+import { CheckCircle2, ArrowDownToLine, CircleAlert, X } from 'lucide-react'
+
+export function DevicePortrait({
+  name,
+  online,
+  mobile,
+}: {
+  name: string
+  online: boolean
+  mobile: boolean
+}) {
+  const tablet = /ipad|tablet|galaxy tab/i.test(name)
+  const phone = !tablet && (mobile || /iphone|phone|android|pixel|galaxy/i.test(name))
+  const width = phone ? 25 : tablet ? 36 : 53
+  const height = phone ? 47 : tablet ? 44 : 32
+  const left = (64 - width) / 2
+  const top = phone ? 8 : tablet ? 10 : 12
+  return (
+    <span className={'portrait ' + (online ? 'linked' : '')}>
+      <svg aria-hidden="true" viewBox="0 0 64 64">
+        <defs>
+          <linearGradient id="display" x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#89e3fb" />
+            <stop offset=".47" stopColor="#478bf9" />
+            <stop offset="1" stopColor="#2435bd" />
+          </linearGradient>
+          <clipPath id="glass">
+            <rect
+              x={left + 2}
+              y={top + 2}
+              width={width - 4}
+              height={height - 4}
+              rx={phone ? 4 : 2}
+            />
+          </clipPath>
+        </defs>
+        {!phone && !tablet && <path d="M28 43h8l1 7 7 2v2H20v-2l7-2z" fill="#8099bc" />}
+        <rect
+          x={left}
+          y={top}
+          width={width}
+          height={height}
+          rx={phone ? 6 : 4}
+          fill="#11254b"
+          stroke="#6587af"
+          strokeWidth=".8"
+        />
+        <g clipPath="url(#glass)">
+          <path fill="url(#display)" d="M0 0h64v64H0z" />
+          <path d="M1 46Q10 20 34 31T64 5V63H0Z" fill="#98edff" opacity=".64" />
+          <path d="M0 50Q25 46 37 32T66 23V64H0Z" fill="#315ce4" />
+          <path d="M0 64Q9 46 31 41T66 29V64Z" fill="#1b42ad" />
+        </g>
+        {phone && <rect x="27" y="11" width="10" height="2.5" rx="1.25" fill="#10224c" />}
+      </svg>
+    </span>
+  )
+}
+
+export function RateGraph({ rates, label }: { rates: number[]; label: string }) {
+  const peak = Math.max(1, ...rates)
+  const points = rates
+    .map((rate, index) => [(100 * index) / (rates.length - 1), 27 - (25 * rate) / peak].join(','))
+    .join(' ')
+  return (
+    <svg
+      role="img"
+      aria-label={label}
+      className="rate-graph"
+      viewBox="0 0 100 30"
+      preserveAspectRatio="none"
+    >
+      <polygon points={'0,30 ' + points + ' 100,30'} fill="currentColor" opacity=".12" />
+      <polyline
+        points={points}
+        vectorEffect="non-scaling-stroke"
+        strokeWidth="2"
+        fill="none"
+        stroke="currentColor"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+type Activity = { id: string; status: string; dir: string; kind: string }
+export function TransferNotice({
+  jobs,
+  describe,
+  open,
+  closeLabel,
+}: {
+  jobs: Activity[]
+  describe: (job: Activity) => string
+  open: () => void
+  closeLabel: string
+}) {
+  const previous = useRef<Map<string, string> | null>(null)
+  const [event, setEvent] = useState<Activity>()
+  useEffect(() => {
+    if (previous.current) {
+      const change = jobs.find(
+        (job) =>
+          previous.current?.get(job.id) !== job.status &&
+          ['pending', 'done', 'failed'].includes(job.status),
+      )
+      if (change) setEvent(change)
+    }
+    previous.current = new Map(jobs.map((job) => [job.id, job.status]))
+  }, [jobs])
+  useEffect(() => {
+    if (!event) return
+    const timeout = setTimeout(() => setEvent(undefined), 4500)
+    return () => clearTimeout(timeout)
+  }, [event])
+  if (!event || !jobs.some((job) => job.id === event.id && job.status === event.status)) return null
+  return (
+    <div className="transfer-notice" role="status">
+      <button
+        onClick={() => {
+          setEvent(undefined)
+          open()
+        }}
+      >
+        {event.status === 'failed' ? (
+          <CircleAlert />
+        ) : event.status === 'done' ? (
+          <CheckCircle2 />
+        ) : (
+          <ArrowDownToLine />
+        )}
+        {describe(event)}
+      </button>
+      <button aria-label={closeLabel} onClick={() => setEvent(undefined)}>
+        <X />
+      </button>
+    </div>
+  )
+}

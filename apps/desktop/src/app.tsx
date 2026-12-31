@@ -46,7 +46,9 @@ import turkish from './tr.json'
 import protocol from '../../../protocol/v1.json'
 import { BridgeLines, PairArtwork, FolderArtwork } from './artwork'
 import { RecoveryPanel } from './recovery'
+import { DevicePortrait, RateGraph, TransferNotice } from './experience'
 import './app.css'
+import './experience.css'
 
 type PairedDevice = {
   pin: string
@@ -74,11 +76,19 @@ type Transfer = {
   available: number
   touched: number
   speed: number
+  rates?: number[]
 }
 type DesktopState = {
   tray?: boolean
   startup?: boolean
   nextHost?: string
+  suggestedHost: string
+  windows: boolean
+  explorer: boolean
+  notifications: boolean
+  liveClipboard?: { pin: string; expires: number }
+  shellSelection?: { id: string; file: string }
+  update?: { enabled: boolean; status: string; version?: string }
   discovery?: { ready: boolean; items: { label: string; host: string; port: number }[] }
   addresses: string[]
   name: string
@@ -175,7 +185,7 @@ function RemotePanel({ device }: { device: PairedDevice }) {
   const [feedback, setFeedback] = useState<Record<string, any>>({})
   if (!group) return <p>{translate('Allow presentations or media on the other device.')}</p>
   const playerState = feedback[group] || {}
-  const sendPlaybackCommand = async (operation: string) => {
+  const sendPlaybackCommand = async (operation: string, point?: { x: number; y: number }) => {
     if (busy) return
     setBusy(true)
     setNotice('')
@@ -184,7 +194,14 @@ function RemotePanel({ device }: { device: PairedDevice }) {
         group === 'media' && ['toggle', 'next', 'previous', 'forward', 'rewind'].includes(operation)
           ? playerState.player
           : undefined
-      const reply = await callDesktop('playback', { group, op: operation, player, pin: device.pin })
+      const reply = await callDesktop('playback', {
+        group,
+        op: operation,
+        player,
+        pin: device.pin,
+        ...point,
+      })
+      if (operation === 'laser') return
       setFeedback((previous) => ({
         ...previous,
         [group]: reply.volume === undefined ? reply : { ...previous[group], ...reply },
@@ -252,6 +269,24 @@ function RemotePanel({ device }: { device: PairedDevice }) {
         {busy && <span>{translate('Waiting for response…')}</span>}
       </div>
       {notice && <p role="alert">{notice}</p>}
+      {group === 'presentation' && (
+        <button
+          className="laser-pad"
+          disabled={busy}
+          onClick={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect()
+            const x = event.detail
+              ? Math.round(((event.clientX - bounds.left) * 1000) / bounds.width)
+              : 500
+            const y = event.detail
+              ? Math.round(((event.clientY - bounds.top) * 1000) / bounds.height)
+              : 500
+            void sendPlaybackCommand('laser', { x, y })
+          }}
+        >
+          {translate('Tap to point in PowerPoint')}
+        </button>
+      )}
       <div className="remote-keys">
         {playbackButton('previous', translate('Previous'), <SkipBack />)}
         {playbackButton('next', translate('Next'), <SkipForward />)}
@@ -595,7 +630,41 @@ const sections = {
 type Section = keyof typeof sections
 const navigation = Object.keys(sections) as Section[]
 
+function FilePreview({ transfer }: { transfer: Transfer }) {
+  const [result, setResult] = useState<{ text?: string; image?: string; error?: string }>({})
+  return (
+    <div className="file-preview">
+      {result.image ? (
+        <img src={result.image} alt={transfer.name} />
+      ) : result.text !== undefined ? (
+        <pre>{result.text}</pre>
+      ) : (
+        <button
+          onClick={() =>
+            callDesktop('previewFile', { id: transfer.id })
+              .then(setResult)
+              .catch((error: unknown) =>
+                setResult({
+                  error: statusLabel(error instanceof Error ? error.message : String(error)),
+                }),
+              )
+          }
+        >
+          {translate('Preview file')}
+        </button>
+      )}
+      {result.error && <small role="alert">{result.error}</small>}
+    </div>
+  )
+}
+
 function App() {
+  const [theme, setTheme] = useState(localStorage.getItem('appearance') || 'system')
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    localStorage.setItem('appearance', theme)
+    document.documentElement.dataset.theme = theme
+  }, [theme])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [desktop, setDesktop] = useState<DesktopState>(),
@@ -648,6 +717,7 @@ function App() {
     const state = (await callDesktop('state')) as DesktopState
     if (sequence !== stateRequest.current) return
     setDesktop(state)
+    setInvite((previous) => (previous?.host === state.host ? previous : undefined))
     if (state.pending.length || state.control?.status === 'pending') {
       setDialogMode('')
       setInvite(undefined)
@@ -669,6 +739,7 @@ function App() {
   useEffect(() => {
     if (!native) return
     const listeners = [
+      listen<boolean>('bridge-drag', ({ payload }) => setIsDragging(payload)),
       listen<{ batch: number; names: string[] }>('bridge-drop', ({ payload }) => {
         setDropBatch(payload)
         setTab('devices')
@@ -856,6 +927,17 @@ function App() {
                 {new Date(transfer.touched).toLocaleString(english ? 'en-GB' : 'tr-TR')}
               </small>
             )}
+            {expandedTransferId === transfer.id &&
+              transfer.kind === 'file' &&
+              transfer.dir === 'in' &&
+              transfer.status === 'done' &&
+              transfer.available === 1 &&
+              desktop.peers.some(
+                (peer) => peer.pin === transfer.pin && peer.permissions.includes('file'),
+              ) &&
+              /\.(txt|csv|json|md|log|xml|ya?ml|js|ts|py|rs|css|png|jpe?g)$/i.test(
+                transfer.name,
+              ) && <FilePreview transfer={transfer} />}
             {transfer.content && transfer.content !== 'ready' && (
               <small role="status">{statusLabel(transfer.content)}</small>
             )}
@@ -870,6 +952,9 @@ function App() {
             </small>
             {!isTerminal(transfer) && transfer.size > 0 && (
               <>
+                {transfer.rates && transfer.rates.length > 1 && (
+                  <RateGraph rates={transfer.rates} label={translate('Transfer speed')} />
+                )}
                 <progress max={transfer.size} value={transfer.offset} />
                 <small>
                   {formatBytes(transfer.offset)}{' '}
@@ -877,6 +962,8 @@ function App() {
                     ' · ' +
                       formatBytes(transfer.speed) +
                       '/s · ' +
+                      translate('Time left') +
+                      ' ' +
                       Math.ceil((transfer.size - transfer.offset) / transfer.speed) +
                       ' s'}
                 </small>
@@ -1015,6 +1102,32 @@ function App() {
       </div>
     </div>
   )
+  const quickPair = () =>
+    runAction(async () => {
+      setBusy(true)
+      try {
+        if (loopbackOnly) await callDesktop('bind', { host: 'auto' })
+        const { invite: next } = await callDesktop('invite')
+        switchDialog('pair')
+        setInvite(next)
+      } finally {
+        setBusy(false)
+      }
+    })
+  const pairSteps = [
+    {
+      label: translate('Network'),
+      hint: translate('Join the same private network on both devices.'),
+    },
+    {
+      label: translate('Scan code'),
+      hint: translate('Scan the QR code or paste the invitation on the other device.'),
+    },
+    {
+      label: translate('Confirm'),
+      hint: translate('Compare the fingerprints on both screens before approving.'),
+    },
+  ]
   const addDeviceButton = (
     <button className="primary" onClick={() => switchDialog('pair')}>
       <Plus />
@@ -1067,6 +1180,75 @@ function App() {
           )}
         </header>
         {!dialogMode && alert}
+        <TransferNotice
+          jobs={desktop.jobs}
+          describe={(job) =>
+            job.status === 'pending'
+              ? translate('Incoming request')
+              : job.status === 'failed'
+                ? translate('Transfer interrupted')
+                : job.dir === 'in'
+                  ? translate('Transfer received')
+                  : translate('Transfer sent')
+          }
+          open={() => {
+            setFilter('all')
+            setQuery('')
+            setTab('transfers')
+          }}
+          closeLabel={translate('Dismiss notification')}
+        />
+        {desktop.liveClipboard && (
+          <div className="session-bar">
+            <Clipboard />
+            <span>
+              {translate('Sharing clipboard')} ·{' '}
+              {desktop.peers.find((peer) => peer.pin === desktop.liveClipboard?.pin)?.name} ·{' '}
+              {Math.max(0, Math.ceil((desktop.liveClipboard.expires - Date.now()) / 60000))} min
+            </span>
+            <button onClick={() => dispatchAction('liveClipboard', { value: false })}>
+              {translate('Stop sharing')}
+            </button>
+          </div>
+        )}
+        {desktop.shellSelection && (
+          <section className="selection">
+            <h2>{translate('Send with Bridge')}</h2>
+            <code>{desktop.shellSelection.file}</code>
+            {device && (
+              <label>
+                {translate('Destination')}
+                <select value={targetPin} onChange={(event) => setSelectedPin(event.target.value)}>
+                  {desktop.peers.map((peer) => (
+                    <option key={peer.pin} value={peer.pin}>
+                      {peer.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              className="primary"
+              disabled={!hasPermission('file')}
+              onClick={() =>
+                dispatchAction('shellSelection', {
+                  id: desktop.shellSelection?.id,
+                  pin: targetPin,
+                  accept: true,
+                })
+              }
+            >
+              {translate('Send')}
+            </button>
+            <button
+              onClick={() =>
+                dispatchAction('shellSelection', { id: desktop.shellSelection?.id, accept: false })
+              }
+            >
+              {translate('Cancel')}
+            </button>
+          </section>
+        )}
         {desktop.pending.map((pairRequest) => (
           <section key={pairRequest.id}>
             <h2>
@@ -1109,8 +1291,24 @@ function App() {
           (!device ? (
             <div className="intro">
               <PairArtwork />
+              <div className="guide" role="group" aria-label={translate('Setup guide')}>
+                {pairSteps.map(({ label }, index) => (
+                  <button key={index} aria-pressed={index === step} onClick={() => setStep(index)}>
+                    <span>{index + 1}</span>
+                    {label}
+                  </button>
+                ))}
+              </div>
               <h2>{translate('Connect your devices')}</h2>
-              <p>{translate('Share photos, files and links with devices on your network.')}</p>
+              <p aria-live="polite">{pairSteps[step].hint}</p>
+              {!desktop.web && (!loopbackOnly || desktop.suggestedHost !== '127.0.0.1') && (
+                <button className="primary" disabled={busy} onClick={quickPair}>
+                  <ScanLine />
+                  {loopbackOnly
+                    ? translate('Use local network and show QR')
+                    : translate('Show pairing QR')}
+                </button>
+              )}
               {loopbackOnly && (
                 <small>
                   {translate('Select a private network interface before connecting your phone.')}
@@ -1128,9 +1326,12 @@ function App() {
             <>
               <div className="device-card">
                 <div className="row target-row">
-                  <span className="badge device-icon">
-                    <MonitorSmartphone />
-                  </span>
+                  <DevicePortrait
+                    key={device.pin}
+                    name={device.name}
+                    online={isOnline(device)}
+                    mobile={!device.port}
+                  />
                   <div className="grow">
                     <select
                       aria-label={translate('Target')}
@@ -1216,13 +1417,18 @@ function App() {
                   onDrop={(event) => {
                     event.preventDefault()
                     setIsDragging(false)
-                    if (native) pickFiles()
-                    else sendFiles(Array.from(event.dataTransfer.files))
+                    if (!native) sendFiles(Array.from(event.dataTransfer.files))
                   }}
                 >
                   <FolderArtwork />
                   <span className="drop-copy">
-                    <strong>{busy ? translate('Preparing…') : translate('Drop files here')}</strong>
+                    <strong>
+                      {isDragging
+                        ? translate('Release to share with') + ' ' + device.name
+                        : busy
+                          ? translate('Preparing…')
+                          : translate('Drop files here')}
+                    </strong>
                     <span className="pick-action">
                       <FileUp />
                       {hasPermission('file')
@@ -1354,36 +1560,98 @@ function App() {
           <div className="panel settings">
             <h2>{translate('This computer')}</h2>
             {hostInfo}
-            {native ? (
+            <h3>{translate('Network interface')}</h3>
+            {desktop.web ? (
+              <p>{translate('Quit Bridge and relaunch on your chosen network address.')}</p>
+            ) : (
               <>
-                <p>
-                  {translate('The selected interface is used after quitting and reopening Bridge.')}
-                </p>
                 <select
                   aria-label={translate('Network interface')}
                   value={desktop.nextHost}
                   onChange={(event) => dispatchAction('bind', { host: event.target.value })}
                 >
+                  <option value="auto">
+                    {translate('Automatic')} · {desktop.suggestedHost}
+                  </option>
                   {desktop.addresses.map((host) => (
                     <option key={host} value={host}>
                       {host === '127.0.0.1' ? translate('This computer only') : host}
                     </option>
                   ))}
                 </select>
-                {desktop.nextHost !== desktop.host && (
-                  <small>
-                    {translate('Pending restart')} · {desktop.nextHost}
-                  </small>
-                )}
+                <small>
+                  {translate(
+                    'Automatic follows your private network. Only use it on trusted networks.',
+                  )}
+                </small>
               </>
-            ) : (
+            )}
+            <h3>{translate('Appearance')}</h3>
+            <div className="theme-options">
+              {(['system', 'light', 'dark'] as const).map((mode) => (
+                <button key={mode} aria-pressed={theme === mode} onClick={() => setTheme(mode)}>
+                  {mode === 'system'
+                    ? translate('System')
+                    : mode === 'dark'
+                      ? translate('Dark')
+                      : translate('Light')}
+                </button>
+              ))}
+            </div>
+            {desktop.windows && (
               <>
-                <p>{translate('Quit Bridge and relaunch on your chosen network address.')}</p>
-                {desktop.addresses
-                  .filter((hostAddress) => hostAddress !== '127.0.0.1')
-                  .map((hostAddress) => (
-                    <code key={hostAddress}>npm start -- {hostAddress}</code>
-                  ))}
+                <h3>Windows</h3>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={desktop.explorer}
+                    onChange={(event) =>
+                      dispatchAction('explorer', { value: event.target.checked })
+                    }
+                  />
+                  {translate('Show Send with Bridge in Explorer')}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={desktop.notifications}
+                    onChange={(event) =>
+                      dispatchAction('notifications', { value: event.target.checked })
+                    }
+                  />
+                  {translate('Show incoming file requests on the desktop')}
+                </label>
+                {desktop.update && (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={desktop.update.status === 'unconfigured'}
+                        checked={desktop.update.enabled}
+                        onChange={(event) =>
+                          dispatchAction('updates', { value: event.target.checked })
+                        }
+                      />
+                      {translate('Download signed updates automatically')}
+                    </label>
+                    <small>
+                      {desktop.update.status === 'unconfigured'
+                        ? translate('No update key in this build.')
+                        : desktop.update.status === 'checking'
+                          ? translate('Checking for updates…')
+                          : desktop.update.status === 'failed'
+                            ? translate('Update check failed.')
+                            : desktop.update.status === 'current'
+                              ? translate('Up to date')
+                              : desktop.update.version}
+                    </small>
+                    {desktop.update.status === 'ready' && (
+                      <button onClick={() => dispatchAction('installUpdate')}>
+                        {translate('Quit and install update')}
+                      </button>
+                    )}
+                  </>
+                )}
               </>
             )}
             <h3>{translate('Received files')}</h3>
@@ -1467,6 +1735,11 @@ function App() {
             {loopbackOnly && (
               <p>{translate('Local test only. Choose a LAN address in Settings for phones.')}</p>
             )}
+            {loopbackOnly && !invite && !desktop.web && desktop.suggestedHost !== '127.0.0.1' && (
+              <button disabled={busy} onClick={quickPair}>
+                {translate('Use local network and show QR')}
+              </button>
+            )}
             {invite && invite.expires > Date.now() ? (
               <>
                 <div className="qr">
@@ -1500,7 +1773,7 @@ function App() {
                   <p>{translate('Discovery unavailable. Use QR or manual pairing.')}</p>
                 )}
                 {desktop.discovery.items.map((deviceInfo) => (
-                  <small key={deviceInfo.label}>
+                  <small key={deviceInfo.label + deviceInfo.host + deviceInfo.port}>
                     {deviceInfo.label} · {deviceInfo.host}:{deviceInfo.port}
                   </small>
                 ))}
@@ -1585,6 +1858,28 @@ function App() {
                   {translate('Automatically accept files from this device')}
                 </label>
                 <small>{desktop.inbox}</small>
+              </>
+            )}
+            {desktop.windows && device.port && hasPermission('clipboard') && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={desktop.liveClipboard?.pin === targetPin}
+                    onChange={(event) =>
+                      dispatchAction('liveClipboard', {
+                        pin: targetPin,
+                        value: event.target.checked,
+                      })
+                    }
+                  />
+                  {translate('Share new copies for 15 minutes')}
+                </label>
+                <small>
+                  {translate(
+                    'Enable on both Windows computers. Text and images replace the other clipboard. Avoid copying secrets.',
+                  )}
+                </small>
               </>
             )}
             {protocol.permissions.map((permission) => (
