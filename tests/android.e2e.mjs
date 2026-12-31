@@ -37,9 +37,9 @@ const timer = setInterval(() => {
     })
 }, 100)
 try {
-  const invite = Buffer.from(JSON.stringify({ ...pc.invite(), host: '10.0.2.2' })).toString(
-    'base64url',
-  )
+  const port = 'tcp:' + pc.port
+  await execute('adb', ['reverse', port, port])
+  const invite = Buffer.from(JSON.stringify(pc.invite())).toString('base64url')
   const { stdout } = await execute(
     'adb',
     [

@@ -72,7 +72,7 @@ final class BridgeClient {
         int port = endpoint.getInt("port");
         pin = endpoint.getString("pin");
         require(endpoint.getInt("v")==1 && pin.matches("[a-f0-9]{64}") && port>0 && port<=65535);
-        require(host.matches("(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2[0-9]|3[01])\\.).+"));
+        require(host.equals("127.0.0.1") || host.matches("(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2[0-9]|3[01])\\.).+"));
         String[] octets = host.split("\\.",-1);
         require(octets.length == 4);
         for (String part : octets)
