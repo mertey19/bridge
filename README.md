@@ -11,13 +11,23 @@
   <a href="docs/VERIFICATION.md">Test results</a>
 </p>
 
-**1.2 test branch** · Windows x64, macOS, iOS and Android · Based on 1.1.1-alpha.1 · [Release notes](docs/RELEASE-1.1.1.md) · [Known limitations](docs/STATUS.md)
+**1.3.0-alpha.1** · [Branch checks](https://github.com/mertey19/bridge/actions/workflows/bridge.yml?query=branch%3Atest%2Fbridge-1.3) · [Android](#android) · [iOS setup](docs/APPLE.md) · [Known limitations](docs/STATUS.md)
 
 Bridge sends files directly between paired devices. No account or cloud storage is required. If a transfer stops, the receiver tells the sender where to resume. Bridge checks the completed file against its SHA-256 digest before putting it in the inbox.
 
-![A PDF received and text sent between two test devices in Bridge for Windows](docs/images/bridge.png)
+![Three paired devices with a file delivered to the selected iPad](docs/images/recipients.png)
 
-> This branch contains preview builds. Use test files on a trusted network. The desktop still reports the base version. See [the checks for this branch](https://github.com/mertey19/bridge/actions/workflows/bridge.yml?query=branch%3Atest%2Fbridge-1.2) and [Android setup](#android).
+> This is a test branch. Use test files on a trusted network. Windows and macOS packages are unsigned. The Android build uses a debug key.
+
+## What changed in 1.3
+
+- **Choose a recipient** by selecting a device card or dropping files onto it. The Windows and macOS apps ask you to confirm the destination. Browser drops start an offer immediately. The receiver’s approval settings still apply.
+- **Keep Mini Bridge nearby.** With the native app running, open Mini Bridge from the tray or press **Ctrl + Alt + B** on Windows or **⌘ + Option + B** on macOS. Pin the small window above other apps and drop a file there. Turn on **Minimize to tray** to keep Bridge running when you close the main window. Recent recipients appear first.
+- **Watch a transfer** in either window. The route, percentage, throughput and remaining time use data reported by the peers. Pause, resume or cancel from the transfer row.
+- **Make it yours.** Collapse the sidebar, choose one of four accent colors in Settings or follow the system theme. Inter ships with the app. Motion follows your system preference. Windows uses Mica and Acrylic where available.
+- **Send from the gallery.** On iOS, choose a queued file and tap **Send**. On Android, the gallery lists up to 12 files chosen during the current session. Each Send button targets the paired computer shown above the gallery.
+
+[View Mini Bridge](docs/images/mini.png)
 
 <details>
 <summary>See pairing, dark mode, presentation controls and folder preview</summary>
@@ -55,7 +65,7 @@ New desktop profiles start in English. In **Settings**, choose Turkish or change
 ## Everyday sharing
 
 - **From Explorer** · Turn on **Show Send with Bridge in Explorer** in Windows settings inside Bridge. Right-click one file and choose **Send with Bridge**. On Windows 11, look under **Show more options**. Review the full path and target before sending. Turn this off before moving a portable installation.
-- **Incoming files** · Enable desktop requests to accept or decline a file from a temporary Windows popup. Dismissing it leaves the request in Bridge. Open a completed incoming filename to preview text up to 128 KiB or a PNG or JPEG up to 5 MiB. A modified file fails verification.
+- **Incoming files** · Enable desktop requests to accept or decline a file from a temporary Windows popup. Dismissing it leaves the request in Bridge. Select **Preview file** next to a completed incoming file to preview text up to 128 KiB or a PNG or JPEG up to 5 MiB. A modified file fails verification.
 - **Transfer speed** · An active transfer shows recent throughput and estimated seconds left once there are enough samples. The estimates pause when progress stops.
 - **Live clipboard** · On two Windows desktops, grant **Clipboard** and select **Share new copies for 15 minutes** for the other computer on each side. New text and images replace the other clipboard. Stop from the banner. Never copy passwords during a session. Manual clipboard transfers still work separately.
 - **Updates** · Automatic signed downloads are optional on Windows. A build without a release verification key has this setting disabled. [Configure an update channel](docs/UPDATES.md).
@@ -75,6 +85,8 @@ New desktop profiles start in English. In **Settings**, choose Turkish or change
 Clipboard images are limited to 20 MiB and 36 million pixels. Send the original as a file to preserve a larger image. For links, check the destination domain before choosing **Open**. If the source goes offline you can still copy an available, authorized link.
 
 **Run a presentation.** Grant **Presentation** on the target computer and open a single PowerPoint presentation. Choose **Remote → Presentation** on the other device. Tap the pointer pad to highlight a position in the foreground Windows slide show for 1.25 seconds. **Black out** hides the slide and **Show slide** restores it. Bring the slide show back to the foreground if Bridge rejects a command. Playback, system monitoring and remote input each require separate permission. Windows input is limited to a locally approved Notepad session.
+
+**Presenter view.** On the Windows host, separately allow **Slide previews and speaker notes** for a trusted device. On iOS choose **Remote → Presentation → Presenter view**. Android opens the full-screen controller from **Remote**. On desktop, open **Remote → Presentation → Live preview**. Enable live preview on the controller to poll for the current slide, next slide and speaker notes about every two seconds. These are slide thumbnails. PowerPoint animations and embedded video are not streamed. Custom shows omit the next slide. The timer starts when the controller starts or joins the show. Access to images and private notes requires both permissions. Revoke either grant on the host to block further previews.
 
 ## Build from source
 
