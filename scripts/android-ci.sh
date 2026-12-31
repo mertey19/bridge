@@ -5,7 +5,16 @@ cd "$(dirname "$0")/.."
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$PATH"
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "$image" > /dev/null
-echo no | avdmanager create avd --name bridge --package "$image" --device pixel_4
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avd_path="$ANDROID_AVD_HOME/bridge.avd"
+echo no | avdmanager create avd --name bridge --path "$avd_path" --package "$image" --device pixel_4
+test -s "$avd_path/config.ini"
+if [[ ! -f "$ANDROID_AVD_HOME/bridge.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_path" > "$ANDROID_AVD_HOME/bridge.ini"
+fi
+emulator -list-avds | grep -Fx bridge
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
 mkdir -p .build/android/classes
@@ -26,7 +35,8 @@ platform="$ANDROID_HOME/platforms/android-35/android.jar"
   apksigner sign --ks debug.jks --ks-pass pass:android --out test.apk aligned.apk
   apksigner verify test.apk
 )
-timeout 200 adb wait-for-device
+kill -0 "$emulator_pid"
+timeout 150 adb wait-for-device
 for attempt in {1..100}; do
   if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
   sleep 2
