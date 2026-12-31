@@ -98,28 +98,37 @@ internal static class Companion
         using (var dispatcher = new Control()) {
             dispatcher.CreateControl();
             SystemEvents.SessionSwitch += (sender, args) => Application.Exit();
+            dispatcher.BeginInvoke(new Action(() => Console.WriteLine("ready")));
             Task.Run(() => {
-                string line;
-                while ((line = Console.ReadLine()) != null) {
-                    var packet = Convert.FromBase64String(line);
-                    dispatcher.Invoke(new Action(() => {
+                using (var inputPipe = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, true)) {
+                    string line;
+                    while ((line = inputPipe.ReadLine()) != null) {
+                        byte[] packet;
                         try {
-                            var formats = new DataObject();
-                            formats.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[] {1}));
-                            if (packet[0] == 0) {
-                                formats.SetText(Encoding.UTF8.GetString(packet,1,packet.Length-1), TextDataFormat.UnicodeText);
-                                Clipboard.SetDataObject(formats,true,3,50);
-                            } else {
-                                using (var input = new MemoryStream(packet,1,packet.Length-1))
-                                using (var image = Image.FromStream(input)) {
-                                    formats.SetImage(image);
+                            packet = Convert.FromBase64String(line.TrimStart('\uFEFF'));
+                        } catch (FormatException) {
+                            Console.WriteLine("failed");
+                            continue;
+                        }
+                        dispatcher.Invoke(new Action(() => {
+                            try {
+                                var formats = new DataObject();
+                                formats.SetData("ExcludeClipboardContentFromMonitorProcessing", false, new MemoryStream(new byte[] {1}));
+                                if (packet[0] == 0) {
+                                    formats.SetText(Encoding.UTF8.GetString(packet,1,packet.Length-1), TextDataFormat.UnicodeText);
                                     Clipboard.SetDataObject(formats,true,3,50);
+                                } else {
+                                    using (var input = new MemoryStream(packet,1,packet.Length-1))
+                                    using (var image = Image.FromStream(input)) {
+                                        formats.SetImage(image);
+                                        Clipboard.SetDataObject(formats,true,3,50);
+                                    }
                                 }
-                            }
-                            lastSequence = GetClipboardSequenceNumber();
-                            Console.WriteLine("ok");
-                        } catch { Console.WriteLine("failed"); }
-                    }));
+                                lastSequence = GetClipboardSequenceNumber();
+                                Console.WriteLine("ok");
+                            } catch { Console.WriteLine("failed"); }
+                        }));
+                    }
                 }
                 dispatcher.BeginInvoke(new Action(Application.Exit));
             });
@@ -192,6 +201,7 @@ internal static class Companion
     [STAThread]
     static int Main(string[] args) {
         try {
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)) { AutoFlush=true });
             Application.EnableVisualStyles();
             switch(args[0]) {
                 case "register": ConfigureExplorer(args[1]=="on"); break;

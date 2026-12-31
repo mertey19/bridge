@@ -69,6 +69,7 @@ export function startClipboard(
   worker.once('exit', stop)
   worker.stdin.on('error', stop)
   lines.on('line', async (line) => {
+    if (line === 'ready') return
     if (!line.startsWith('copy ')) return writing?.(line === 'ok')
     if (sending || !session.accepts(pin)) return
     sending = true

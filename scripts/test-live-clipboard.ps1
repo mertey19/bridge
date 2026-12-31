@@ -16,10 +16,16 @@ $worker.StartInfo.RedirectStandardInput = $true
 $worker.StartInfo.RedirectStandardOutput = $true
 $null = $worker.Start()
 try {
+    $ready = $worker.StandardOutput.ReadLineAsync()
+    if (!$ready.Wait(20000)) { throw 'Clipboard helper did not start' }
+    if ($ready.Result -ne 'ready') { throw 'Clipboard helper stopped during startup' }
     $packet = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([char]0 + 'Incoming test'))
-    $worker.StandardInput.WriteLine($packet)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($packet + [char]10)
+    $worker.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+    $worker.StandardInput.BaseStream.Flush()
     $ack = $worker.StandardOutput.ReadLineAsync()
-    if (!$ack.Wait(8000) -or $ack.Result -ne 'ok') { throw 'Copy failed' }
+    if (!$ack.Wait(8000)) { throw 'Clipboard helper did not acknowledge the write' }
+    if ($ack.Result -ne 'ok') { throw 'Clipboard helper refused the write' }
     if ([Windows.Forms.Clipboard]::GetText() -cne 'Incoming test') { throw 'Unexpected text' }
     $copy = $worker.StandardOutput.ReadLineAsync()
     if ($copy.Wait(1200)) { throw 'The helper repeated a remote copy' }
