@@ -69,7 +69,7 @@ for (const folder of [
   'protocol',
 ]) {
   for (const file of fs.readdirSync(folder))
-    if (/\.(json|mjs|ps1|sql|js|css|html|svg|txt)$/.test(file)) copyToRuntime(folder + '/' + file)
+    if (/\.(json|mjs|ps1|sql|js|css|woff2|html|svg|txt)$/.test(file)) copyToRuntime(folder + '/' + file)
 }
 copyToRuntime('apps/desktop/server.mjs')
 await build({
@@ -116,7 +116,10 @@ for (const [name, info] of Object.entries(
     const license = fs
       .readdirSync(name)
       .find((fileName) => /^licen[cs]e(\.(md|txt))?$/i.test(fileName))
-    if (license) notices += fs.readFileSync(path.join(name, license), 'utf8') + '\n\n'
+    if (license) {
+      const licenseText = fs.readFileSync(path.join(name, license), 'utf8')
+      notices += (name.endsWith('/inter') ? licenseText.replace(/[ \t]+$/gm, '') : licenseText) + '\n\n'
+    }
   }
 }
 fs.writeFileSync('docs/THIRD_PARTY.md', notices)

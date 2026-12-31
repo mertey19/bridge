@@ -4,11 +4,18 @@ const root = 'apps/desktop/'
 await build({
   entryPoints: [root + 'src/app.tsx'],
   bundle: true,
+  external: ['*.woff2'],
   outdir: root + 'dist',
   target: 'es2022',
   minify: true,
   legalComments: 'external',
   define: { 'process.env.NODE_ENV': '"production"' },
 })
+for (const range of ['latin', 'latin-ext']) {
+  fs.copyFileSync(
+    'node_modules/@fontsource-variable/inter/files/inter-' + range + '-wght-normal.woff2',
+    root + 'dist/' + range + '.woff2',
+  )
+}
 for (const asset of ['index.html', 'bridge.svg'])
   fs.copyFileSync(root + 'src/' + asset, root + 'dist/' + asset)

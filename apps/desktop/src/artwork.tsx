@@ -28,6 +28,14 @@ export function BridgeLines() {
           )
         })}
       </g>
+      <path
+        className="data-lane"
+        d="M-2 105L242 89"
+        stroke="#98edff"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray="13 254"
+      />
       <g fill="#7ddfff">
         <circle cx="58" cy="20" r="2.6" />
         <circle cx="202" cy="4" r="2.6" />

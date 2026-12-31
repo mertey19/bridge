@@ -35,7 +35,11 @@ async function launchDesktop(program, root, launchIndex) {
       page = browser
         .contexts()
         .flatMap((browserContext) => browserContext.pages())
-        .find((candidatePage) => candidatePage.url().includes('tauri.localhost'))
+        .find(
+          (candidatePage) =>
+            candidatePage.url().includes('tauri.localhost') &&
+            !candidatePage.url().includes('?mini'),
+        )
       if (!page) await sleep(125)
     }
     assert.ok(page)

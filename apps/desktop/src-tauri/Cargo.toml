@@ -14,3 +14,4 @@ serde_json.workspace=true
 bridge-core= {path="../../../crates/core"}
 bridge-platform= {path="../../../crates/platform"}
 bridge-transport= {path="../../../crates/transport"}
+tauri-plugin-global-shortcut = "2"

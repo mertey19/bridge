@@ -53,7 +53,11 @@ test(
         browser
           .contexts()
           .flatMap((browserContext) => browserContext.pages())
-          .find((candidatePage) => candidatePage.url().includes('tauri.localhost')),
+          .find(
+            (candidatePage) =>
+              candidatePage.url().includes('tauri.localhost') &&
+              !candidatePage.url().includes('?mini'),
+          ),
       )
       page.setDefaultTimeout(16000)
       const button = (name) => page.getByRole('button', { name, exact: true })
@@ -65,6 +69,21 @@ test(
       const remote = peer.pair(invite)
       await click('Approve')
       const pin = await remote
+      await click('Mini Bridge')
+      const mini = await waitForResult(() =>
+        browser
+          .contexts()
+          .flatMap((context) => context.pages())
+          .find((window) => window.url().includes('?mini')),
+      )
+      await mini.locator('.peer[aria-pressed=true]').waitFor({ timeout: 12000 })
+      const pinWindow = mini.getByRole('button', { name: 'Keep on top' })
+      await pinWindow.click()
+      await mini.locator('.mini-toolbar [aria-pressed=true]').waitFor({ timeout: 5000 })
+      await pinWindow.click()
+      await mini.locator('.mini-toolbar [aria-pressed=false]').waitFor({ timeout: 5000 })
+      await mini.screenshot({ path: 'docs/evidence/mini.png' })
+      await mini.getByRole('button', { name: 'Open Bridge' }).click()
       const file = path.join(root, 'Lab report.pdf')
       fs.writeFileSync(file, pdf('native bridge'))
       const transferId = await peer.queue(pin, file)
@@ -148,10 +167,7 @@ test(
       if (audio.status === 0) await page.getByText(/^Volume [0-9]+%/).waitFor()
       else {
         assert.equal(audio.status, 1)
-        await page
-          .locator('dialog')
-          .getByText('Currently unavailable.', { exact: true })
-          .waitFor()
+        await page.locator('dialog').getByText('Currently unavailable.', { exact: true }).waitFor()
         context.diagnostic('No Windows audio endpoint. Verified the unavailable response.')
       }
       await click('Presentation')

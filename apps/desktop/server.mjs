@@ -35,6 +35,8 @@ import { discover } from '../../crates/transport/discovery.mjs'
 const assets = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/latin.woff2': ['latin.woff2', 'font/woff2'],
+  '/latin-ext.woff2': ['latin-ext.woff2', 'font/woff2'],
   '/app.css': ['app.css', 'text/css'],
   '/bridge.svg': ['bridge.svg', 'image/svg+xml'],
 }

@@ -67,7 +67,14 @@ test(
       await senderPage
         .getByText('Scan the QR code or paste the invitation on the other device.')
         .waitFor()
+      await senderPage.getByRole('button', { name: 'Collapse sidebar' }).click()
+      await senderPage.locator('.layout.compact').waitFor()
+      await senderPage.getByRole('button', { name: 'Expand sidebar' }).click()
       await senderPage.getByRole('button', { name: 'Settings', exact: true }).click()
+      for (const accent of ['Violet', 'Rose', 'Teal', 'Blue']) {
+        await senderPage.getByRole('button', { name: accent, exact: true }).click()
+        await senderPage.locator('html[data-accent="' + accent + '"]').waitFor()
+      }
       for (const theme of ['Dark', 'Light', 'System']) {
         await senderPage.getByRole('button', { name: theme, exact: true }).click()
         await senderPage.locator('html[data-theme="' + theme.toLowerCase() + '"]').waitFor()

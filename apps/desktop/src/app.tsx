@@ -2,6 +2,12 @@ import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QRCodeSVG } from 'qrcode.react'
 import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  AppWindow,
+  PictureInPicture2,
+  ArrowRight,
   MonitorSmartphone,
   ArrowLeftRight,
   FolderSync,
@@ -49,6 +55,7 @@ import { RecoveryPanel } from './recovery'
 import { DevicePortrait, RateGraph, TransferNotice } from './experience'
 import './app.css'
 import './experience.css'
+import './workspace.css'
 
 type PairedDevice = {
   pin: string
@@ -79,6 +86,7 @@ type Transfer = {
   rates?: number[]
 }
 type DesktopState = {
+  miniShortcut?: boolean
   tray?: boolean
   startup?: boolean
   nextHost?: string
@@ -106,6 +114,9 @@ type DesktopState = {
 type PairingInvite = { host: string; port: number; token: string; expires: number; pin: string }
 type CommandPayload = Record<string, unknown>
 const native = '__TAURI_INTERNALS__' in window
+const mini = native && location.search === '?mini'
+const accents = ['Blue', 'Violet', 'Teal', 'Rose'] as const
+const openWindow = (mini: boolean) => invoke('open_window', { mini })
 let session = sessionStorage.getItem('bridge') || ''
 let english = localStorage.getItem('lang') !== 'tr'
 type Message = keyof typeof turkish
@@ -118,6 +129,7 @@ const statusLabels: Record<string, Message> = {
   declined: 'Declined',
   revoked: 'Permission revoked',
   playback: 'Remote',
+  presenter: 'Slide previews and speaker notes',
   FOCUS: 'Bring the slide show to the foreground. Command rejected.',
   NO_TARGET: 'No active presentation or player found.',
   UNSUPPORTED: 'This action is not supported on the target.',
@@ -183,6 +195,85 @@ function RemotePanel({ device }: { device: PairedDevice }) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [feedback, setFeedback] = useState<Record<string, any>>({})
+  const [livePreview, setLivePreview] = useState(false)
+  const [slidePreview, setSlidePreview] = useState<{
+    image?: string
+    next?: string
+    notes?: string
+    aspect?: number
+    slide?: number
+  }>()
+  const [laserPoint, setLaserPoint] = useState<{ x: number; y: number }>()
+  const [showStartedAt, setShowStartedAt] = useState(0)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const [fullScreen, setFullScreen] = useState(false)
+  const canPreview = group === 'presentation' && device.remoteGrants.includes('presenter')
+  useEffect(() => {
+    if (!showStartedAt) {
+      setElapsedSeconds(0)
+      return
+    }
+    const updateElapsedTime = () =>
+      setElapsedSeconds(Math.floor((Date.now() - showStartedAt) / 1000))
+    updateElapsedTime()
+    const timer = setInterval(updateElapsedTime, 1000)
+    return () => clearInterval(timer)
+  }, [showStartedAt])
+  useEffect(() => {
+    if (!laserPoint) return
+    const timer = setTimeout(() => setLaserPoint(undefined), 1250)
+    return () => clearTimeout(timer)
+  }, [laserPoint])
+  useEffect(() => {
+    if (!canPreview) {
+      setLivePreview(false)
+      setSlidePreview(undefined)
+    }
+  }, [canPreview])
+  useEffect(() => {
+    if (!canPreview || !livePreview || busy) return
+    let stopped = false
+    let timer: number
+    async function refreshSlides() {
+      if (document.hidden) {
+        setSlidePreview(undefined)
+      } else
+        try {
+          const result = await callDesktop('playback', {
+            pin: device.pin,
+            group: 'presentation',
+            op: 'preview',
+          })
+          if (stopped) return
+          setSlidePreview(result)
+          setShowStartedAt((previous) => previous || Date.now())
+          setFeedback((previous) => ({
+            ...previous,
+            presentation: {
+              name: result.name,
+              slide: result.slide,
+              black: result.black,
+              running: true,
+            },
+          }))
+          setNotice('')
+        } catch (cause) {
+          if (stopped) return
+          const reason = cause instanceof Error ? cause.message : String(cause)
+          if (reason !== 'BUSY') {
+            setSlidePreview(undefined)
+            setLivePreview(false)
+            setNotice(statusLabel(reason))
+          }
+        }
+      timer = window.setTimeout(refreshSlides, 2200)
+    }
+    void refreshSlides()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [device.pin, canPreview, livePreview, busy])
   if (!group) return <p>{translate('Allow presentations or media on the other device.')}</p>
   const playerState = feedback[group] || {}
   const sendPlaybackCommand = async (operation: string, point?: { x: number; y: number }) => {
@@ -201,12 +292,26 @@ function RemotePanel({ device }: { device: PairedDevice }) {
         pin: device.pin,
         ...point,
       })
-      if (operation === 'laser') return
+      if (operation === 'laser') {
+        setLaserPoint(point)
+        return
+      }
+      if (group === 'presentation') {
+        setSlidePreview(undefined)
+        if (operation === 'exit' || reply.running === false) {
+          setLivePreview(false)
+          setShowStartedAt(0)
+        } else if (operation === 'start' || reply.running)
+          setShowStartedAt((previous) =>
+            operation === 'start' ? Date.now() : previous || Date.now(),
+          )
+      }
       setFeedback((previous) => ({
         ...previous,
         [group]: reply.volume === undefined ? reply : { ...previous[group], ...reply },
       }))
     } catch (error) {
+      setSlidePreview(undefined)
       setFeedback((previous) => ({ ...previous, [group]: {} }))
       setNotice(statusLabel(error instanceof Error ? error.message : String(error)))
     } finally {
@@ -233,7 +338,7 @@ function RemotePanel({ device }: { device: PairedDevice }) {
     )
   }
   return (
-    <div className="remote">
+    <div className={'remote' + (fullScreen ? ' expanded-remote' : '')}>
       <div className="modes">
         {modes.map((mode) => (
           <button
@@ -258,6 +363,12 @@ function RemotePanel({ device }: { device: PairedDevice }) {
             {translate('Slide')} {playerState.slide}
           </span>
         )}
+        {group === 'presentation' && showStartedAt > 0 && (
+          <time>
+            {String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:
+            {String(elapsedSeconds % 60).padStart(2, '0')}
+          </time>
+        )}
         {playerState.running === false && <span>{translate('Slide show ended')}</span>}
         {playerState.state && <span>{playerState.state}</span>}
         {typeof playerState.volume === 'number' && (
@@ -270,22 +381,75 @@ function RemotePanel({ device }: { device: PairedDevice }) {
       </div>
       {notice && <p role="alert">{notice}</p>}
       {group === 'presentation' && (
-        <button
-          className="laser-pad"
-          disabled={busy}
-          onClick={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect()
-            const x = event.detail
-              ? Math.round(((event.clientX - bounds.left) * 1000) / bounds.width)
-              : 500
-            const y = event.detail
-              ? Math.round(((event.clientY - bounds.top) * 1000) / bounds.height)
-              : 500
-            void sendPlaybackCommand('laser', { x, y })
-          }}
-        >
-          {translate('Tap to point in PowerPoint')}
-        </button>
+        <>
+          <div className="presenter-actions">
+            {canPreview && (
+              <button
+                aria-pressed={livePreview}
+                onClick={() => {
+                  setSlidePreview(undefined)
+                  setLivePreview(!livePreview)
+                }}
+              >
+                {translate('Live preview')}
+              </button>
+            )}
+            <button onClick={() => setFullScreen(!fullScreen)}>
+              {fullScreen ? translate('Leave full screen') : translate('Full screen')}
+            </button>
+          </div>
+          <button
+            title={translate('Tap to point in PowerPoint')}
+            aria-label={translate('Tap to point in PowerPoint')}
+            style={{ aspectRatio: slidePreview?.aspect || 16 / 9 }}
+            className="laser-pad"
+            disabled={busy}
+            onClick={(event) => {
+              const bounds = event.currentTarget.getBoundingClientRect()
+              const x = event.detail
+                ? Math.round(((event.clientX - bounds.left) * 1000) / bounds.width)
+                : 500
+              const y = event.detail
+                ? Math.round(((event.clientY - bounds.top) * 1000) / bounds.height)
+                : 500
+              void sendPlaybackCommand('laser', { x, y })
+            }}
+          >
+            {slidePreview?.image ? (
+              <img
+                alt={translate('Current slide')}
+                src={'data:image/jpeg;base64,' + slidePreview.image}
+              />
+            ) : (
+              translate('Tap to point in PowerPoint')
+            )}
+            {laserPoint && (
+              <i
+                className="laser"
+                style={{ left: laserPoint.x / 10 + '%', top: laserPoint.y / 10 + '%' }}
+              />
+            )}
+          </button>
+          {slidePreview && (
+            <div className="presenter-preview">
+              {slidePreview.next && (
+                <figure>
+                  <figcaption>{translate('Next slide')}</figcaption>
+                  <img
+                    alt={translate('Next slide')}
+                    src={'data:image/jpeg;base64,' + slidePreview.next}
+                  />
+                </figure>
+              )}
+              {slidePreview.notes && (
+                <div>
+                  <strong>{translate('Speaker notes')}</strong>
+                  <p>{slidePreview.notes}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
       <div className="remote-keys">
         {playbackButton('previous', translate('Previous'), <SkipBack />)}
@@ -409,8 +573,10 @@ const isTerminal = (transfer: Transfer) => ['done', 'denied', 'cancelled'].inclu
 function Logo() {
   return (
     <div className="logo">
-      <img src="./bridge.svg" alt="" width="38" />
-      Bridge
+      <span className="logo-mark">
+        <img src="./bridge.svg" alt="" width="38" />
+      </span>
+      <span className="wordmark">Bridge</span>
     </div>
   )
 }
@@ -581,8 +747,8 @@ function FolderSyncPanel({
         </label>
       )}
       <div className="review-list">
-        {plan.map((change, index) => (
-          <p key={index}>
+        {plan.map((change, changeIndex) => (
+          <p key={changeIndex}>
             {change !== '✓' && changeLabels[change[0]] && <b>{changeLabels[change[0]]}</b>}
             <span>{change === '✓' ? translate('No changes') : change}</span>
             {reviewed && change.startsWith('≠ ') && (
@@ -660,7 +826,32 @@ function FilePreview({ transfer }: { transfer: Transfer }) {
 
 function App() {
   const [theme, setTheme] = useState(localStorage.getItem('appearance') || 'system')
-  const [step, setStep] = useState(0)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    localStorage.getItem('compact') === 'true',
+  )
+  const [pinned, setPinned] = useState(false)
+  const [accent, setAccent] = useState(localStorage.getItem('accent') || 'Blue')
+  const [dragTargetPin, setDragTargetPin] = useState('')
+  useEffect(() => {
+    localStorage.setItem('accent', accent)
+    document.documentElement.dataset.accent = accent
+  }, [accent])
+  useEffect(() => {
+    localStorage.setItem('compact', String(sidebarCollapsed))
+  }, [sidebarCollapsed])
+  useEffect(() => {
+    const syncAppearance = (event: StorageEvent) => {
+      if (event.key === 'appearance') setTheme(event.newValue || 'system')
+      if (event.key === 'accent') setAccent(event.newValue || 'Blue')
+      if (event.key === 'lang') {
+        english = event.newValue !== 'tr'
+        setEnglish(english)
+      }
+    }
+    window.addEventListener('storage', syncAppearance)
+    return () => window.removeEventListener('storage', syncAppearance)
+  }, [])
+  const [setupStep, setSetupStep] = useState(0)
   useEffect(() => {
     localStorage.setItem('appearance', theme)
     document.documentElement.dataset.theme = theme
@@ -717,6 +908,7 @@ function App() {
     const state = (await callDesktop('state')) as DesktopState
     if (sequence !== stateRequest.current) return
     setDesktop(state)
+    document.documentElement.classList.toggle('mica', native && state.windows)
     setInvite((previous) => (previous?.host === state.host ? previous : undefined))
     if (state.pending.length || state.control?.status === 'pending') {
       setDialogMode('')
@@ -740,11 +932,18 @@ function App() {
     if (!native) return
     const listeners = [
       listen<boolean>('bridge-drag', ({ payload }) => setIsDragging(payload)),
-      listen<{ batch: number; names: string[] }>('bridge-drop', ({ payload }) => {
-        setDropBatch(payload)
-        setTab('devices')
-        if (!payload.names.length) setError(translate('Select up to 128 regular files.'))
-      }),
+      listen<{ batch: number; names: string[]; x: number; y: number }>(
+        'bridge-drop',
+        ({ payload }) => {
+          const target = document
+            .elementFromPoint(payload.x, payload.y)
+            ?.closest<HTMLElement>('[data-peer]')?.dataset.peer
+          if (target) setSelectedPin(target)
+          setDropBatch(payload)
+          setTab('devices')
+          if (!payload.names.length) setError(translate('Select up to 128 regular files.'))
+        },
+      ),
       listen('bridge-send', () => {
         setTab('devices')
         setDialogMode('')
@@ -849,19 +1048,30 @@ function App() {
     !!sourceDevice && isOnline(sourceDevice) && sourceDevice.permissions.includes('link')
   const loopbackOnly = desktop.host === '127.0.0.1'
   const activeSection = sections[tab]
+  const recentActivity = new Map<string, number>()
+  for (const transfer of desktop.jobs) {
+    const lastUsed = recentActivity.get(transfer.pin) || 0
+    recentActivity.set(transfer.pin, Math.max(lastUsed, transfer.touched))
+  }
+  const recipients = mini
+    ? [...desktop.peers].sort(
+        (first, second) =>
+          (recentActivity.get(second.pin) || 0) - (recentActivity.get(first.pin) || 0),
+      )
+    : desktop.peers
   const hasPermission = (kind: string) => device?.permissions.includes(kind)
-  const sendFiles = async (filesToSend: File[], kind = 'file') =>
+  const sendFiles = async (filesToSend: File[], kind = 'file', recipient = device) =>
     runAction(async () => {
-      if (!targetPin || !hasPermission(kind)) throw Error('DENIED')
+      if (!recipient?.permissions.includes(kind)) throw Error('DENIED')
       setBusy(true)
       try {
         for (const file of filesToSend)
           if (native) {
             if (file.type.startsWith('image/') || /\.png$/i.test(file.name)) throw Error('INVALID')
-            await callDesktop('text', { pin: targetPin, kind, text: await file.text() })
+            await callDesktop('text', { pin: recipient.pin, kind, text: await file.text() })
           } else
             await postToDesktop('/upload', file, {
-              'X-Peer': targetPin,
+              'X-Peer': recipient.pin,
               'X-Kind': kind,
               'X-Name': encodeURIComponent(file.name),
             })
@@ -888,7 +1098,13 @@ function App() {
   const renderTransfers = (jobs: Transfer[]) =>
     jobs.length ? (
       jobs.map((transfer) => (
-        <div key={transfer.id} className="row transfer-row">
+        <div
+          key={transfer.id}
+          className={
+            'row transfer-row ' +
+            (!isTerminal(transfer) && transfer.status !== 'pending' ? 'in-flight' : '')
+          }
+        >
           <span
             className={
               'badge type-' +
@@ -927,8 +1143,7 @@ function App() {
                 {new Date(transfer.touched).toLocaleString(english ? 'en-GB' : 'tr-TR')}
               </small>
             )}
-            {expandedTransferId === transfer.id &&
-              transfer.kind === 'file' &&
+            {transfer.kind === 'file' &&
               transfer.dir === 'in' &&
               transfer.status === 'done' &&
               transfer.available === 1 &&
@@ -955,9 +1170,23 @@ function App() {
                 {transfer.rates && transfer.rates.length > 1 && (
                   <RateGraph rates={transfer.rates} label={translate('Transfer speed')} />
                 )}
-                <progress max={transfer.size} value={transfer.offset} />
+                <div className="route">
+                  <span>
+                    {transfer.dir === 'out'
+                      ? desktop.name
+                      : desktop.peers.find((peer) => peer.pin === transfer.pin)?.name}
+                  </span>
+                  <ArrowRight />
+                  <span>
+                    {transfer.dir === 'in'
+                      ? desktop.name
+                      : desktop.peers.find((peer) => peer.pin === transfer.pin)?.name}
+                  </span>
+                  <b>{Math.floor((100 * transfer.offset) / transfer.size)}%</b>
+                </div>
+                <progress aria-label={transfer.name} max={transfer.size} value={transfer.offset} />
                 <small>
-                  {formatBytes(transfer.offset)}{' '}
+                  {formatBytes(transfer.offset)} / {formatBytes(transfer.size)}{' '}
                   {transfer.speed > 0 &&
                     ' · ' +
                       formatBytes(transfer.speed) +
@@ -1102,14 +1331,14 @@ function App() {
       </div>
     </div>
   )
-  const quickPair = () =>
+  const showNetworkInvite = () =>
     runAction(async () => {
       setBusy(true)
       try {
         if (loopbackOnly) await callDesktop('bind', { host: 'auto' })
-        const { invite: next } = await callDesktop('invite')
+        const { invite: pairingInvite } = await callDesktop('invite')
         switchDialog('pair')
-        setInvite(next)
+        setInvite(pairingInvite)
       } finally {
         setBusy(false)
       }
@@ -1135,24 +1364,55 @@ function App() {
     </button>
   )
   return (
-    <div className="layout">
+    <div
+      className={
+        'layout' +
+        (sidebarCollapsed ? ' compact' : '') +
+        (mini ? ' mini' : '') +
+        (desktop.jobs.some((job) => ['sending', 'receiving'].includes(job.status))
+          ? ' flowing'
+          : '')
+      }
+    >
       <aside>
         <Logo />
+        <button
+          className="fold"
+          aria-label={
+            sidebarCollapsed ? translate('Expand sidebar') : translate('Collapse sidebar')
+          }
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+        >
+          {sidebarCollapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </button>
         <nav aria-label={translate('Main menu')}>
           {navigation.map((section) => {
             const { icon: Icon, title } = sections[section]
             return (
               <button
                 key={section}
+                title={translate(title)}
+                aria-label={translate(title)}
                 aria-current={tab === section ? 'page' : undefined}
                 onClick={() => setTab(section)}
               >
                 <Icon />
-                {translate(title)}
+                <span>{translate(title)}</span>
               </button>
             )
           })}
         </nav>
+        {native && (
+          <button
+            className="open-mini"
+            title="Mini Bridge"
+            aria-label="Mini Bridge"
+            onClick={() => runAction(() => openWindow(true))}
+          >
+            <PictureInPicture2 />
+            <span>Mini Bridge</span>
+          </button>
+        )}
         <div className="side-foot">
           <BridgeLines />
           <div className="workstation">
@@ -1166,7 +1426,37 @@ function App() {
         </div>
       </aside>
       <main>
-        <header>
+        {mini && (
+          <div className="mini-toolbar">
+            <strong>Mini Bridge</strong>
+            <button
+              title={translate('Keep on top')}
+              aria-label={translate('Keep on top')}
+              aria-pressed={pinned}
+              onClick={() =>
+                runAction(async () => {
+                  await invoke('pin_mini', { pinned: !pinned })
+                  setPinned(!pinned)
+                })
+              }
+            >
+              <Pin />
+            </button>
+            <button
+              aria-label={translate('Open Bridge')}
+              title={translate('Open Bridge')}
+              onClick={() => runAction(() => openWindow(false))}
+            >
+              <AppWindow />
+            </button>
+          </div>
+        )}
+        {mini && !device && (
+          <button className="primary" onClick={() => runAction(() => openWindow(false))}>
+            {translate('Connect your first device')}
+          </button>
+        )}
+        <header key={tab}>
           <div>
             <h1>{translate(activeSection.title)}</h1>
             <small className="subtitle">{translate(activeSection.subtitle)}</small>
@@ -1182,6 +1472,7 @@ function App() {
         {!dialogMode && alert}
         <TransferNotice
           jobs={desktop.jobs}
+          destination={(pin) => desktop.peers.find((peer) => peer.pin === pin)?.name || ''}
           describe={(job) =>
             job.status === 'pending'
               ? translate('Incoming request')
@@ -1192,6 +1483,10 @@ function App() {
                   : translate('Transfer sent')
           }
           open={() => {
+            if (mini) {
+              void openWindow(false)
+              return
+            }
             setFilter('all')
             setQuery('')
             setTab('transfers')
@@ -1292,17 +1587,21 @@ function App() {
             <div className="intro">
               <PairArtwork />
               <div className="guide" role="group" aria-label={translate('Setup guide')}>
-                {pairSteps.map(({ label }, index) => (
-                  <button key={index} aria-pressed={index === step} onClick={() => setStep(index)}>
-                    <span>{index + 1}</span>
+                {pairSteps.map(({ label }, stepIndex) => (
+                  <button
+                    key={stepIndex}
+                    aria-pressed={stepIndex === setupStep}
+                    onClick={() => setSetupStep(stepIndex)}
+                  >
+                    <span>{stepIndex + 1}</span>
                     {label}
                   </button>
                 ))}
               </div>
               <h2>{translate('Connect your devices')}</h2>
-              <p aria-live="polite">{pairSteps[step].hint}</p>
+              <p aria-live="polite">{pairSteps[setupStep].hint}</p>
               {!desktop.web && (!loopbackOnly || desktop.suggestedHost !== '127.0.0.1') && (
-                <button className="primary" disabled={busy} onClick={quickPair}>
+                <button className="primary" disabled={busy} onClick={showNetworkInvite}>
                   <ScanLine />
                   {loopbackOnly
                     ? translate('Use local network and show QR')
@@ -1325,31 +1624,49 @@ function App() {
           ) : (
             <>
               <div className="device-card">
-                <div className="row target-row">
-                  <DevicePortrait
-                    key={device.pin}
-                    name={device.name}
-                    online={isOnline(device)}
-                    mobile={!device.port}
-                  />
-                  <div className="grow">
-                    <select
-                      aria-label={translate('Target')}
-                      value={targetPin}
-                      onChange={(event) => setSelectedPin(event.target.value)}
+                <div className="peer-strip" role="group" aria-label={translate('Target')}>
+                  {recipients.map((peer) => (
+                    <button
+                      key={peer.pin}
+                      className={'peer' + (dragTargetPin === peer.pin ? ' over' : '')}
+                      data-peer={peer.pin}
+                      aria-pressed={targetPin === peer.pin}
+                      title={peer.name + ' · ' + peer.pin.slice(0, 8)}
+                      onClick={() => setSelectedPin(peer.pin)}
+                      onDragOver={(event) => {
+                        event.preventDefault()
+                        setDragTargetPin(peer.pin)
+                      }}
+                      onDragLeave={() => setDragTargetPin('')}
+                      onDrop={(event) => {
+                        event.preventDefault()
+                        setDragTargetPin('')
+                        setSelectedPin(peer.pin)
+                        if (!native && !busy)
+                          void sendFiles(Array.from(event.dataTransfer.files), 'file', peer)
+                      }}
                     >
-                      {desktop.peers.map((peer) => (
-                        <option key={peer.pin} value={peer.pin}>
-                          {peer.name}
-                        </option>
-                      ))}
-                    </select>
-                    <small>
-                      <span className={isOnline(device) ? 'online' : 'offline'}>
-                        {isOnline(device) ? translate('Connected') : translate('Offline')}
-                      </span>{' '}
-                      · {device.permissions.map(statusLabel).join(', ') || '—'}
-                    </small>
+                      <DevicePortrait
+                        name={peer.name}
+                        online={isOnline(peer)}
+                        mobile={!peer.port}
+                      />
+                      <span className="peer-copy">
+                        <b>{peer.name}</b>
+                        <span className={isOnline(peer) ? 'online' : 'offline'}>
+                          {isOnline(peer) ? translate('Connected') : translate('Offline')}
+                        </span>
+                        {desktop.peers.some(
+                          (other) => other.pin !== peer.pin && other.name === peer.name,
+                        ) && <small>{peer.pin.slice(0, 8)}</small>}
+                      </span>
+                      {targetPin === peer.pin && <Check className="selected-mark" />}
+                    </button>
+                  ))}
+                </div>
+                <div className="row target-row">
+                  <div className="grow">
+                    <small>{device.permissions.map(statusLabel).join(' · ') || '—'}</small>
                   </div>
                   {device.remoteGrants.some((permission) =>
                     ['media', 'presentation'].includes(permission),
@@ -1429,6 +1746,9 @@ function App() {
                           ? translate('Preparing…')
                           : translate('Drop files here')}
                     </strong>
+                    <span className="drop-to">
+                      {translate('Destination')} · {device.name}
+                    </span>
                     <span className="pick-action">
                       <FileUp />
                       {hasPermission('file')
@@ -1472,7 +1792,7 @@ function App() {
           <>
             <div className="bar">
               <h2>{tab === 'devices' ? translate('Recent transfers') : translate('Activity')}</h2>
-              {tab === 'devices' && (
+              {tab === 'devices' && !mini && (
                 <button onClick={() => setTab('transfers')}>
                   {translate('View all')}
                   <ChevronRight />
@@ -1508,7 +1828,7 @@ function App() {
                 tab === 'devices'
                   ? desktop.jobs.filter(
                       (transfer, transferIndex) =>
-                        transferIndex < 5 || transfer.status === 'pending',
+                        transferIndex < (mini ? 1 : 5) || !isTerminal(transfer),
                     )
                   : filteredJobs,
               )}
@@ -1598,6 +1918,33 @@ function App() {
                 </button>
               ))}
             </div>
+            <h3>{translate('Accent color')}</h3>
+            <div className="swatches">
+              {accents.map((color) => (
+                <button
+                  className={'swatch ' + color}
+                  key={color}
+                  aria-label={translate(color)}
+                  title={translate(color)}
+                  aria-pressed={accent === color}
+                  onClick={() => setAccent(color)}
+                >
+                  {accent === color && <Check />}
+                </button>
+              ))}
+            </div>
+            {native && (
+              <>
+                <h3>Mini Bridge</h3>
+                <small>
+                  {desktop.miniShortcut
+                    ? navigator.platform.includes('Mac')
+                      ? '⌘ + ⌥ + B'
+                      : 'Ctrl + Alt + B'
+                    : translate('Shortcut unavailable. Use the tray menu.')}
+                </small>
+              </>
+            )}
             {desktop.windows && (
               <>
                 <h3>Windows</h3>
@@ -1736,7 +2083,7 @@ function App() {
               <p>{translate('Local test only. Choose a LAN address in Settings for phones.')}</p>
             )}
             {loopbackOnly && !invite && !desktop.web && desktop.suggestedHost !== '127.0.0.1' && (
-              <button disabled={busy} onClick={quickPair}>
+              <button disabled={busy} onClick={showNetworkInvite}>
                 {translate('Use local network and show QR')}
               </button>
             )}
@@ -1899,6 +2246,13 @@ function App() {
                   }
                 />
                 {statusLabel(permission)}
+                {permission === 'presenter' && (
+                  <small>
+                    {translate(
+                      'Share the current and next slides and private notes only with trusted presenters.',
+                    )}
+                  </small>
+                )}
               </label>
             ))}
             {device.port &&

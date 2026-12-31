@@ -1,4 +1,5 @@
 {
+  "app": {"windows":[{"label":"main","title":"Bridge","width":1080,"height":760,"minWidth":360,"minHeight":560,"dragDropEnabled":true,"transparent":true,"windowEffects":{"effects":["mica"]}}]},
   "bundle": {
     "targets": ["nsis"],
     "windows": {
