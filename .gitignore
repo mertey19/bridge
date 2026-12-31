@@ -15,6 +15,10 @@ apps/apple/*.xcodeproj/
 **/gen/schemas/
 apps/apple/Signing.yml
 crates/platform/Controller.exe
+crates/platform/Companion.exe
+*.apk
+*.jks
+*.keystore
 crates/platform/TextEditSession
 crates/platform/Clipboard.exe
 crates/platform/Volume.exe
