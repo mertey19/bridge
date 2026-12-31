@@ -148,7 +148,7 @@ final class BridgeClient {
 
     private JSONObject reply(byte[] bytes) throws Exception {
         JSONObject message=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
-        require(message.getInt("v")==1 && !message.has("error"));
+        require(message.getInt("v")==1 && message.isNull("error"));
         return message;
     }
 
@@ -159,7 +159,7 @@ final class BridgeClient {
     JSONObject pair(JSONObject invite) throws Exception {
         String token=invite.getString("token");
         require(token.matches("[a-f0-9]{64}") && invite.getLong("expires")>System.currentTimeMillis());
-        String name=command("pair",new JSONObject().put("name","Android "+Build.MODEL.replaceAll("[^A-Za-z0-9 _-]","_"))
+        String name=command("pair",new JSONObject().put("name","Android "+Build.MODEL.replaceAll("[^A-Za-z0-9 _-]","_").trim())
                 .put("token",token)).getString("name");
         return new JSONObject().put("host",invite.getString("host")).put("port",invite.getInt("port"))
                 .put("v",1).put("pin",pin).put("name",name);
