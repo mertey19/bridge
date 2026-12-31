@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import net from 'node:net'
+import { once } from 'node:events'
 import selfsigned from 'selfsigned'
 import { X509Certificate } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -23,6 +25,17 @@ pc.keys = {
   pin: hashBytes(new X509Certificate(credentials.cert).raw),
 }
 await pc.listen('127.0.0.1', 0)
+pc.server.on('tlsClientError', (error) => console.error('Desktop TLS handshake:', error.code))
+pc.server.on('secureConnection', (socket) => console.log('Desktop accepted', socket.getProtocol()))
+// adb reverse may resolve the host end of localhost to either loopback family.
+const ipv6 = net.createServer((socket) => {
+  const host = net.connect(pc.port, '127.0.0.1')
+  socket.on('error', () => host.destroy())
+  host.on('error', () => socket.destroy())
+  socket.pipe(host).pipe(socket)
+})
+ipv6.listen(pc.port, '::1')
+await once(ipv6, 'listening')
 const outgoing = path.join(root, 'from-desktop.bin')
 fs.writeFileSync(outgoing, Buffer.alloc(300007, 63))
 let sent
@@ -62,5 +75,6 @@ try {
   console.log('Android Keystore pairing, two multi-chunk transfers and delivery receipt passed.')
 } finally {
   clearInterval(timer)
+  ipv6.close()
   pc.close()
 }

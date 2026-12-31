@@ -41,5 +41,5 @@ for attempt in {1..100}; do
   if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
   sleep 2
 done
-adb install .build/android/test.apk
+adb install --no-incremental .build/android/test.apk
 node tests/android.e2e.mjs
