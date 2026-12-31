@@ -11,13 +11,13 @@
   <a href="docs/VERIFICATION.md">Test results</a>
 </p>
 
-**1.1.1-alpha.1** · Local Windows x64 preview · [Release notes](docs/RELEASE-1.1.1.md) · [Known limitations](docs/STATUS.md)
+**1.2 test branch** · Windows x64, macOS, iOS and Android · Based on 1.1.1-alpha.1 · [Release notes](docs/RELEASE-1.1.1.md) · [Known limitations](docs/STATUS.md)
 
 Bridge sends files directly between paired devices. No account or cloud storage is required. If a transfer stops, the receiver tells the sender where to resume. Bridge checks the completed file against its SHA-256 digest before putting it in the inbox.
 
 ![A PDF received and text sent between two test devices in Bridge for Windows](docs/images/bridge.png)
 
-> The Windows tests use separate profiles on one computer. A 1 GiB transfer resumed from 512 MiB after a receiver restart. Physical iPhone and iPad transfers, macOS builds and pasting into Paint or Word still need verification. Use test files on a private network.
+> This branch contains preview builds. Use test files on a trusted network. The desktop still reports the base version. See [the checks for this branch](https://github.com/mertey19/bridge/actions/workflows/bridge.yml?query=branch%3Atest%2Fbridge-1.2) and [Android setup](#android).
 
 <details>
 <summary>See pairing, dark mode, presentation controls and folder preview</summary>
@@ -43,14 +43,22 @@ Builds are in the local `out` directory. This preview has no public release. Bot
 
 Compare the package with `out/SHA256SUMS` using `Get-FileHash`. When upgrading, quit Bridge and back up your profile and shared folders first. [Read the upgrade and rollback guide](docs/RELEASE-1.1.1.md).
 
-1. **Choose your network.** Bridge starts on this computer only. In **Settings → Network interface**, choose your private IPv4 address. Select **Quit** and reopen Bridge.
-2. **Pair the devices.** Choose **Connect your first device → Create QR code**. Scan it on the other device or use **Connect manually**. The invitation lasts two minutes. Keep the local browser login code private.
+1. **Choose your network.** Bridge starts on this computer only. Select **Use local network and show QR** to follow the preferred private adapter. For a specific address, use **Settings → Network interface**. The change takes effect immediately when idle.
+2. **Pair the devices.** If the QR code is not already visible, choose **Connect your first device → Create QR code**. Scan it on the other device or use **Connect manually**. The invitation lasts two minutes. Keep the local browser login code private.
 3. **Check the fingerprint.** Compare the device name and certificate fingerprint before you approve the request. New pairs can offer files. Enable other features individually under **Devices → Permissions**.
 4. **Send a file.** Drop files on the destination device and select **Accept** on the receiver. Check **Inbox** for the completed files.
 
 If pairing stalls, check Wi-Fi client isolation and access to port `47361/TCP`. Bridge leaves firewall rules unchanged. After an address change, use **Permissions → Update connection**. Bridge verifies the device certificate before saving the new address.
 
-New desktop profiles start in English. **Settings** also offers Turkish. Saved language choices are preserved.
+New desktop profiles start in English. In **Settings**, choose Turkish or change **Appearance** to System, Light or Dark.
+
+## Everyday sharing
+
+- **From Explorer** · Turn on **Show Send with Bridge in Explorer** in Windows settings inside Bridge. Right-click one file and choose **Send with Bridge**. On Windows 11, look under **Show more options**. Review the full path and target before sending. Turn this off before moving a portable installation.
+- **Incoming files** · Enable desktop requests to accept or decline a file from a temporary Windows popup. Dismissing it leaves the request in Bridge. Open a completed incoming filename to preview text up to 128 KiB or a PNG or JPEG up to 5 MiB. A modified file fails verification.
+- **Transfer speed** · An active transfer shows recent throughput and estimated seconds left once there are enough samples. The estimates pause when progress stops.
+- **Live clipboard** · On two Windows desktops, grant **Clipboard** and select **Share new copies for 15 minutes** for the other computer on each side. New text and images replace the other clipboard. Stop from the banner. Never copy passwords during a session. Manual clipboard transfers still work separately.
+- **Updates** · Automatic signed downloads are optional on Windows. A build without a release verification key has this setting disabled. [Configure an update channel](docs/UPDATES.md).
 
 ## Share and recover files
 
@@ -66,7 +74,7 @@ New desktop profiles start in English. **Settings** also offers Turkish. Saved l
 
 Clipboard images are limited to 20 MiB and 36 million pixels. Send the original as a file to preserve a larger image. For links, check the destination domain before choosing **Open**. If the source goes offline you can still copy an available, authorized link.
 
-**Run a presentation.** Grant **Presentation** on the target computer and open a single PowerPoint presentation. Choose **Remote → Presentation** on the other device. **Black out** hides the slide and **Show slide** restores it. Bring the slide show back to the foreground if Bridge rejects a command. Playback, system monitoring and remote input each require separate permission. Windows input is limited to a locally approved Notepad session.
+**Run a presentation.** Grant **Presentation** on the target computer and open a single PowerPoint presentation. Choose **Remote → Presentation** on the other device. Tap the pointer pad to highlight a position in the foreground Windows slide show for 1.25 seconds. **Black out** hides the slide and **Show slide** restores it. Bring the slide show back to the foreground if Bridge rejects a command. Playback, system monitoring and remote input each require separate permission. Windows input is limited to a locally approved Notepad session.
 
 ## Build from source
 
@@ -97,6 +105,16 @@ node scripts/release.mjs
 ```
 
 [Windows integration checks](docs/VERIFICATION.md) cover PowerPoint, media, input and the clipboard. Run interactive checks only in an isolated test session.
+
+### Android
+
+Use JDK 21, Android SDK Platform 35 and Build Tools 35.0.0. Run the following from PowerShell.
+
+```powershell
+.\scripts\android.ps1
+```
+
+Install `out/Bridge-Android-debug.apk` on a test device running Android 10 or newer. Copy the invitation text from the desktop pairing screen or use a QR reader to copy it. Paste it into Bridge and compare the phone fingerprint on the computer before approval. Choose a file, use Android’s Share menu, or select **Check inbox** and **Save as**. The Android preview supports one computer and foreground transfers up to 32 MiB. A disconnect clears the local destination. Also forget the phone on the computer to revoke access.
 
 ### macOS and iOS
 

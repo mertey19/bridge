@@ -17,7 +17,7 @@ The default listener uses `127.0.0.1`. A user can select a private or link-local
 | Grant | Access and limits |
 | --- | --- |
 | Files | Offer a file and complete an accepted transfer. Automatic acceptance is off by default and limited to a selected device and the displayed inbox. Bridge never runs received files. |
-| Clipboard | Transfer UTF-8 text or a PNG. Copying requires a separate local action. Bridge does not monitor the clipboard in the background. |
+| Clipboard | Transfer UTF-8 text or a PNG. Manual transfers require a local copy action. Two Windows desktops can also opt into a timed live session described below. |
 | Links | Review the domain and URL of an HTTP or HTTPS link. Opening requires current access to the source. An authorized local copy can remain available offline. |
 | Folders | List and read eligible files and subfolders of a chosen share without another prompt. Choose a dedicated folder. Applying changes requires a local review. |
 | Media | Control playback, tracks, position and volume. Windows checks the selected player and rejects stale targets. |
@@ -28,6 +28,14 @@ The default listener uses `127.0.0.1`. A user can select a private or link-local
 The experimental Mac helper requires Accessibility approval. It attempts text insertion only in foreground TextEdit with no selected text. Lock, focus and shutdown behavior still need a Mac. Windows input is subject to integrity restrictions. Elevated targets are unsupported. Do not use sensitive sessions for testing.
 
 Permissions belong to individual peers. Revocation cancels affected pending work and closes tracked connections. It cannot undo work already sent to the operating system. **Forget device** removes the local pairing. Remove the other endpoint's record separately. Delivered files remain on disk.
+
+## Optional desktop integrations
+
+Live clipboard sessions last 15 minutes and target a single paired computer. Each side must grant Clipboard and start a session. Only new changes are considered. Bridge ignores recognized exclusion markers, but some apps copy secrets as ordinary text. Stop sharing before copying sensitive material. The receiving clipboard can replace existing content. Live packets bypass transfer history. Clipboard managers and operating systems may retain them.
+
+Explorer registration uses the current user’s file context menu. A pending selection records the local path in the Bridge profile until it is sent or dismissed. File notifications can show a sender and filename on the desktop. Both settings start disabled.
+
+Update checks contact GitHub only when configured and enabled. See [signed updates](UPDATES.md) for the download and installation flow.
 
 ## Local storage
 

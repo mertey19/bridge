@@ -1,6 +1,6 @@
 # Bridge on iPhone and iPad
 
-**Verification status** · The SwiftUI app, BridgeKit and the Share extension need a Mac build and device tests. The current Windows checks cover resources and desktop protocol behavior. The instructions below describe the expected flow.
+**Verification status** · The Apple job builds the app and Share extension and runs XCTest on an iPhone simulator. Physical devices, signing and camera access require separate checks. BridgeKit is a dynamic Swift package shared by the application and tests.
 
 ## Generate the project and run tests
 

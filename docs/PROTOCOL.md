@@ -38,6 +38,12 @@ An offer starts as `pending`. Acceptance moves it to `receiving`. Finalization g
 - A legacy peer without clipboard capabilities is subject to the 20 MiB and 36 million pixel ceilings. Delivery and local clipboard access are separate. Reviewing a link leaves the content available. Opening requires current source access.
 - A Bonjour result for `_bridge-local._tcp` is a candidate. Verify the stored fingerprint and authenticated `hello` before changing an endpoint. Late replies from an invalidated pairing cannot restore access.
 
+## Optional desktop commands
+
+During a timed session, `hello` exposes a `clipboardSession` UUID only to the selected peer. A sender must check the Clipboard grant and request the current UUID. Post raw bytes to `/v1/clipboardSync/<uuid>`. The first byte is 0 for UTF-8 text (up to 256 KiB) or 1 for PNG (up to 4 MiB). The receiver checks the session, certificate and grant again before writing. A successful reply includes `received: true`. Do not retry missed copies.
+
+The `presentation` command supports `op: "laser"` with integer coordinates `x` and `y` between 0 and 1000 relative to the slide show display. It uses the same timestamp, replay checks and presentation grant as slide controls. Only the foreground PowerPoint slide show can display the transient dot.
+
 ## Folder compatibility
 
 A current manifest includes `complete`, `count` and `digest`. The digest covers the UTF-8 serialization produced by `JSON.stringify` on the ordered files array with fields `name`, `size`, `sha`. Check completeness, count and digest. Legacy peers may omit all three fields. An incomplete response can never authorize deletion. `canPropose` advertises folder offers.
