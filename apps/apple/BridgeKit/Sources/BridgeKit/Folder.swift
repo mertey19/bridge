@@ -1,5 +1,5 @@
 import Foundation
-import Crypto
+import CryptoKit
 
 public enum BridgePath {
     public static func validate(_ path: String, single: Bool = false) throws {

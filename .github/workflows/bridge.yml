@@ -59,6 +59,15 @@ jobs:
         name: Bundle Windows runtime and test extracted application
         shell: pwsh
         run: |
+          $runtime = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue
+          if (!$runtime) {
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrap
+            $signature = Get-AuthenticodeSignature -FilePath $bootstrap
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {throw 'Unexpected WebView2 publisher'}
+            $install = Start-Process -FilePath $bootstrap -ArgumentList '/silent','/install' -WindowStyle Hidden -Wait -PassThru
+            if ($install.ExitCode -ne 0){throw "WebView2 setup failed ($($install.ExitCode))"}
+          }
           npm run native:stage
           if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
           npm run native:build

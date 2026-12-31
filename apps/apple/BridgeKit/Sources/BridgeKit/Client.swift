@@ -1,5 +1,5 @@
 import Foundation
-import Crypto
+import CryptoKit
 import Security
 
 public struct Target:Codable,Identifiable,Equatable {

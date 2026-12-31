@@ -1,5 +1,5 @@
 import Foundation
-import Crypto
+import CryptoKit
 
 struct OutgoingTransfer {
     typealias Exchange = (String, [String:Any], Data?) async throws -> [String:Any]

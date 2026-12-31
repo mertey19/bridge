@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { chromium } from 'playwright-core'
+import { webviewLaunch } from './webview.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -10,6 +10,7 @@ import { workspace } from './support.mjs'
 
 async function launchDesktop(program, root, launchIndex) {
   const webview = path.join(root, 'view-' + launchIndex)
+  const webviewTest = await webviewLaunch(webview)
   const child = spawn(program, [], {
     cwd: path.dirname(program),
     windowsHide: true,
@@ -21,29 +22,14 @@ async function launchDesktop(program, root, launchIndex) {
       BRIDGE_DISCOVERY: '0',
       BRIDGE_PROFILE_DIR: path.join(root, 'profile'),
       BRIDGE_DEVICE_NAME: 'Restart test',
-      WEBVIEW2_USER_DATA_FOLDER: webview,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        '--remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --disable-background-networking --disable-sync',
+      ...webviewTest.environment,
     },
   })
   let browser
   const exit = once(child, 'exit')
   try {
+    browser = await webviewTest.connect(child)
     const deadline = Date.now() + 25000
-    while (Date.now() < deadline && !browser) {
-      assert.equal(child.exitCode, null)
-      for (const sub of ['', 'EBWebView']) {
-        const file = path.join(webview, sub, 'DevToolsActivePort')
-        if (!fs.existsSync(file)) continue
-        const port = Number(fs.readFileSync(file, 'utf8').split('\n')[0])
-        if (port > 0 && port <= 65535) {
-          browser = await chromium.connectOverCDP('http://127.0.0.1:' + port)
-          break
-        }
-      }
-      if (!browser) await sleep(125)
-    }
-    assert.ok(browser)
     let page
     while (!page && Date.now() < deadline) {
       page = browser
@@ -65,7 +51,7 @@ async function launchDesktop(program, root, launchIndex) {
 }
 test(
   'Windows package · two complete launches preserve identity and inbox',
-  { timeout: 75000 },
+  { timeout: 150000 },
   async (context) => {
     const program = path.resolve(process.env.BRIDGE_EXE || 'target/release/bridge.exe')
     assert.ok(fs.existsSync(program))

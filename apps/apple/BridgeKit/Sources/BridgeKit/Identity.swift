@@ -1,6 +1,6 @@
 import Foundation
 import Security
-import Crypto
+import CryptoKit
 import X509
 import SwiftASN1
 
