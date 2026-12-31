@@ -88,6 +88,7 @@ struct RemoteControlView:View {
     @State private var textOnly = false
     @State private var start:Date?
     @State private var slideNumber:Int?
+    @State private var presenterOpen=false
     @State private var blackScreen=false
     @State private var playbackBusy=false
     @State private var playerKey:String?
@@ -244,6 +245,7 @@ struct RemoteControlView:View {
                                     sendCommand("laser", ["x":x, "y":y])
                                 }
                         }.aspectRatio(16.0 / 9.0, contentMode:.fit)
+                        Button {presenterOpen=true} label:{Label("Presenter view",systemImage:"arrow.up.left.and.arrow.down.right")}
                         Button("Refresh presentation"){sendCommand("status")}.buttonStyle(.plain)
                         Toggle("Haptics on slide change",isOn:$slideFeedback).font(.subheadline)
                     }else {
@@ -270,6 +272,9 @@ struct RemoteControlView:View {
                 }
             }.padding().buttonStyle(.bordered).controlSize(.large).disabled(model.target==nil)
         }.navigationTitle("Remote")
+        .fullScreenCover(isPresented:$presenterOpen){
+            PresenterView(model:model,start:$start,slide:$slideNumber,black:$blackScreen)
+        }
         .sensoryFeedback(.selection,trigger:feedbackCount)
         .onChange(of:session){_,value in if value.isEmpty {drag=false}}
         .onChange(of:mode){_,_ in label="";connected=false;canSeek=false;canPrevious=true;canNext=true;canToggle=true;playerKey=nil}

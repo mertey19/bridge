@@ -146,7 +146,7 @@ private struct PollContext: Equatable {
 struct HomeView:View {
     @StateObject var model=BridgeModel()
     @Environment(\.horizontalSizeClass) private var width
-    private enum Tab: Hashable { case send, remote, monitor, devices }
+    private enum Tab: Hashable { case send, gallery, remote, monitor, devices }
     @State private var tab: Tab = .send
     @Environment(\.scenePhase) var scene
     @State var code = ""
@@ -193,6 +193,7 @@ struct HomeView:View {
                     NavigationStack {send.navigationTitle("Send")}
                 }
             }.tabItem{Label("Send",systemImage:"paperplane")}.tag(Tab.send)
+            NavigationStack {FileGallery(model:model)}.tabItem{Label("Gallery",systemImage:"square.grid.2x2")}.tag(Tab.gallery)
             NavigationStack {RemoteControlView(model:model)}.tabItem{Label("Remote",systemImage:"hand.tap")}.tag(Tab.remote)
             NavigationStack {SystemMonitorView(model:model)}.tabItem{Label("Monitor",systemImage:"gauge")}.tag(Tab.monitor)
             NavigationStack {devices.navigationTitle("Devices")}.tabItem{Label("Devices",systemImage:"desktopcomputer")}.tag(Tab.devices)
@@ -245,35 +246,7 @@ struct HomeView:View {
             .contentShape(Rectangle())
     }
     private var destination:some View {
-        HStack(spacing:14) {
-            Image(systemName:"desktopcomputer").font(.title2)
-                .frame(width:48,height:48).background(.white.opacity(0.16),in:RoundedRectangle(cornerRadius:14))
-            if model.devices.isEmpty {
-                Button {tab = .devices} label: {
-                    Label("Connect your first device",systemImage:"plus").frame(minHeight:44)
-                }
-            } else {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("Send to").font(.caption).opacity(0.85)
-                    Menu {
-                        ForEach(model.devices) { device in
-                            Button {model.target=device;model.saveDevices()} label: {
-                                if device.pin == model.target?.pin {Label(device.name,systemImage:"checkmark")}
-                                else {Text(device.name)}
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text(model.target?.name ?? "").font(.headline)
-                            Spacer()
-                            Image(systemName:"chevron.up.chevron.down").font(.caption)
-                        }.frame(minHeight:44)
-                    }.disabled(model.busy)
-                }
-            }
-            Spacer(minLength:0)
-        }.padding(18).foregroundStyle(.white).tint(.white)
-            .background(LinearGradient(colors:[Color(red:0.07,green:0.16,blue:0.35),Color(red:0.13,green:0.32,blue:0.81)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:20))
+        DeviceCarousel(model:model) {tab = .devices}
     }
     var send:some View {
         List {
