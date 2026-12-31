@@ -28,8 +28,18 @@ function buildWindowsHelper(name, target = 'exe', references = []) {
 }
 
 if (isWindows) {
+  const publicKey = process.env.BRIDGE_UPDATE_PUBLIC_KEY
+    ? fs.readFileSync(process.env.BRIDGE_UPDATE_PUBLIC_KEY, 'utf8')
+    : null
+  if (publicKey && !publicKey.startsWith('-----BEGIN PUBLIC KEY-----'))
+    throw Error('Expected an Ed25519 public key')
   buildWindowsHelper('Controller', 'winexe')
+  fs.writeFileSync(
+    path.join(runtimeDir, 'crates/platform/release.json'),
+    JSON.stringify({ version: JSON.parse(fs.readFileSync('package.json')).version, publicKey }),
+  )
   buildWindowsHelper('Clipboard')
+  buildWindowsHelper('Companion', 'winexe')
   buildWindowsHelper('Volume')
   buildWindowsHelper('Presentation', 'exe', ['System.Web.Extensions.dll'])
   copyToRuntime('scripts/Bridge.cmd', 'Bridge.cmd')

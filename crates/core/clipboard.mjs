@@ -14,7 +14,11 @@ export function clipboardBounds(bytes, width, height, limits = protocol.clipboar
 export function validateClipboard(file, name) {
   const size = fs.statSync(validateLocalPath(file)).size
   check(size <= protocol.clipboard.maxBytes, 'TOO_LARGE')
-  const bytes = fs.readFileSync(file)
+  return validateClipboardBytes(fs.readFileSync(file), name)
+}
+export function validateClipboardBytes(bytes, name) {
+  const size = bytes.length
+  check(size <= protocol.clipboard.maxBytes, 'TOO_LARGE')
   if (/\.txt$/i.test(name)) return check(isUtf8(bytes) && !bytes.includes(0))
   check(/\.png$/i.test(name) && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
   const imageChunks = []

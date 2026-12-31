@@ -16,7 +16,12 @@ try {
   receiver.addPeer(sender.invite())
   sender.addPeer(receiver.invite())
   const send = (operation, commandId = randomUUID(), timestamp = Date.now()) =>
-    sender.call(receiver.keys.pin, mode, { id: commandId, op: operation, at: timestamp })
+    sender.call(receiver.keys.pin, mode, {
+      id: commandId,
+      op: operation,
+      at: timestamp,
+      ...(operation === 'laser' ? { x: 540, y: 420 } : {}),
+    })
   await assert.rejects(send('status'), /DENIED/)
   receiver.permissions(sender.keys.pin, [mode])
   await assert.rejects(send('next', randomUUID(), Date.now() - 60000), /EXPIRED/)

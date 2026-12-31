@@ -29,6 +29,22 @@ export const addresses = () => [
       .filter(isPrivateAddress),
   ]),
 ]
+export function preferredAddress(interfaces = os.networkInterfaces()) {
+  const candidates = []
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (/loopback|vpn|vEthernet|virtual|docker|vmware|tailscale|^utun|^tun|^tap/i.test(name))
+      continue
+    for (const { address, internal } of entries || []) {
+      if (!internal && isPrivateAddress(address) && !/^(127|169)\./.test(address))
+        candidates.push({ address, wireless: /wi.?fi|wireless|wlan|^en0$/i.test(name) })
+    }
+  }
+  return (
+    candidates.find((candidate) => candidate.wireless)?.address ||
+    candidates[0]?.address ||
+    '127.0.0.1'
+  )
+}
 const transferStatus = (transfer) => ({
   id: transfer.id,
   status: transfer.status,
@@ -76,6 +92,29 @@ export class BridgePeer extends TransferStore {
   active = new Map()
   sockets = new Map()
   rates = new Map()
+  samples = new Map()
+  sampleSpeed(transfer, now = Date.now()) {
+    if (!['receiving', 'sending', 'waiting', 'queued'].includes(transfer.status)) {
+      this.samples.delete(transfer.id)
+      return
+    }
+    let sample = this.samples.get(transfer.id)
+    if (!sample || sample.offset > transfer.offset) {
+      sample = { at: now, offset: transfer.offset, rates: [] }
+      this.samples.set(transfer.id, sample)
+    }
+    const elapsed = now - sample.at
+    if (elapsed >= 600) {
+      sample.rates.push(Math.round(((transfer.offset - sample.offset) * 1000) / elapsed))
+      if (sample.rates.length > 24) sample.rates.shift()
+      sample.at = now
+      sample.offset = transfer.offset
+    }
+    const recent = sample.rates.slice(-3)
+    if (recent.length)
+      transfer.speed = Math.round(recent.reduce((sum, rate) => sum + rate, 0) / recent.length)
+    if (sample.rates.some((rate) => rate > 0)) transfer.rates = [...sample.rates]
+  }
   watches = new Map()
   receiving = new Set()
   constructor(profileDir, name) {
@@ -85,8 +124,18 @@ export class BridgePeer extends TransferStore {
   async open(host = '127.0.0.1', port = 0) {
     check(addresses().includes(host))
     this.keys = await loadIdentity(this.dir)
-    this.host = host
-    const listener = (this.server = https.createServer(
+    await this.listen(host, port)
+    for (const { pin } of this.all('SELECT pin FROM peers')) watchShare(this, pin)
+    return this
+  }
+  async listen(host, port) {
+    check(addresses().includes(host))
+    check(
+      !this.switching && !this.active.size && !this.pending.size && !this.receiving.size,
+      'BUSY',
+    )
+    this.switching = true
+    const listener = https.createServer(
       {
         key: this.keys.key,
         cert: this.keys.cert,
@@ -105,14 +154,31 @@ export class BridgePeer extends TransferStore {
             sendJson(response, { error: protocolErrorCode(error) }, 403)
         })
       },
-    ))
+    )
     listener.maxConnections = 32
     listener.keepAliveTimeout = 3000
-    listener.listen(port, host)
-    await once(listener, 'listening')
-    this.port = listener.address().port
-    for (const { pin } of this.all('SELECT pin FROM peers')) watchShare(this, pin)
-    return this
+    try {
+      listener.listen(port, host)
+      await once(listener, 'listening')
+      check(!this.closed && !this.active.size && !this.pending.size && !this.receiving.size, 'BUSY')
+      if (this.server) {
+        stopControls(this)
+        this.liveClipboard?.stop()
+        this.server.close()
+        this.server.closeAllConnections()
+        this.sessions.clear()
+        this.remoteGrants.clear()
+        this.invitation = null
+      }
+      this.server = listener
+      this.host = host
+      this.port = listener.address().port
+    } catch (error) {
+      listener.close()
+      throw error
+    } finally {
+      this.switching = false
+    }
   }
   invite() {
     this.invitation = {
@@ -201,6 +267,8 @@ export class BridgePeer extends TransferStore {
     )
     this.peer(pin)
     this.run('UPDATE peers SET permissions=? WHERE pin=?', JSON.stringify(permissions), pin)
+    if (!permissions.includes('clipboard') && this.liveClipboard?.pin === pin)
+      this.liveClipboard.stop()
     if (!permissions.includes('file')) this.setting('auto:' + pin, '')
     if (!permissions.includes('folder')) {
       this.run('DELETE FROM sync WHERE pair=?', pin)
@@ -251,6 +319,14 @@ export class BridgePeer extends TransferStore {
     check(request.method === 'POST' && request.url.startsWith('/v1/'), 'VERSION')
     const [action, transferId, offsetText, unexpectedSegment] = request.url.slice(4).split('/')
     check(unexpectedSegment === undefined)
+    if (action === 'clipboardSync') {
+      this.peer(pin, 'clipboard')
+      const session = this.liveClipboard
+      check(session?.accepts(pin) && session.token === transferId, 'DENIED')
+      const packet = await readBody(request, 4 * 1024 * 1024 + 1)
+      await session.receive(pin, transferId, packet)
+      return sendJson(response, { received: true })
+    }
     if (action === 'chunk') {
       const job = this.job(transferId, pin, 'in')
       this.peer(pin, job.kind)
@@ -284,6 +360,7 @@ export class BridgePeer extends TransferStore {
         permissions: sender.permissions,
         chunk: protocol.chunk,
         clipboard: protocol.clipboard,
+        clipboardSession: this.liveClipboard?.accepts(pin) ? this.liveClipboard.token : undefined,
         folderChange: changeToken(this, pin),
       })
     if (action === 'manifest' || action === 'block') {
@@ -395,8 +472,11 @@ export class BridgePeer extends TransferStore {
     const jobs = this.all(
       "SELECT id,dir,name,size,kind,pin,offset,touched,error,status,(file IS NOT NULL) AS available FROM jobs ORDER BY (status NOT IN ('done','cancelled','denied')) DESC,touched DESC LIMIT 160",
     )
+    for (const id of this.samples.keys())
+      if (!jobs.some((job) => job.id === id)) this.samples.delete(id)
     for (const transfer of jobs) {
       transfer.speed = this.rates.get(transfer.id) || 0
+      this.sampleSpeed(transfer)
       if (transfer.dir === 'in' && transfer.kind === 'file') {
         const proposal = JSON.parse(this.setting('proposal:' + transfer.id) || 'null')
         const owner = peers.find((device) => device.pin === transfer.pin)
@@ -540,6 +620,7 @@ export class BridgePeer extends TransferStore {
     }
   }
   close() {
+    this.liveClipboard?.stop()
     this.closed = true
     for (const pendingRequest of this.pending.values()) pendingRequest.finish(false)
     for (const controller of this.active.values()) controller.abort()

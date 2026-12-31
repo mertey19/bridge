@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { check, isTransferId } from '../core/guard.mjs'
 const execFileAsync = promisify(execFile)
+const pointers = new WeakMap()
 const sessions = new WeakMap()
 const recentCommands = new WeakMap()
 const playbackInProgress = new WeakSet()
@@ -101,7 +102,28 @@ end tell`
     ).stdout.trim(),
   }
 }
+async function pointAtSlide(peer, pin, { x, y }) {
+  check([x, y].every((value) => Number.isInteger(value) && value >= 0 && value <= 1000))
+  check(process.platform === 'win32', 'UNSUPPORTED')
+  pointers.get(peer)?.child.kill()
+  const child = spawn(helperPath('Companion.exe'), ['pointer', String(x), String(y)], {
+    windowsHide: false,
+    timeout: 3500,
+  })
+  pointers.set(peer, { child, pin })
+  return new Promise((resolve, reject) => {
+    const closed = () => {
+      if (pointers.get(peer)?.child === child) pointers.delete(peer)
+      reject(Error('FOCUS'))
+    }
+    child.once('error', closed)
+    child.once('exit', closed)
+    child.stdout.once('data', () => resolve({ pointed: true }))
+  })
+}
 export function stopControlSession(peer, pin) {
+  const pointer = pointers.get(peer)
+  if (pointer && (!pin || pin === pointer.pin)) pointer.child.kill()
   const session = sessions.get(peer)
   if (!session || (pin && pin !== session.pin)) return
   sessions.delete(peer)
@@ -156,7 +178,10 @@ export async function handleRemoteCommand(peer, pin, mode, command) {
     check(!playbackInProgress.has(peer), 'BUSY')
     playbackInProgress.add(peer)
     try {
-      const result = await controlPlayback(mode, command.op, command.player)
+      const result =
+        mode === 'presentation' && command.op === 'laser'
+          ? await pointAtSlide(peer, pin, command)
+          : await controlPlayback(mode, command.op, command.player)
       peer.peer(pin, mode)
       return result
     } finally {

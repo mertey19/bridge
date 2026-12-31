@@ -89,6 +89,18 @@ async fn bridge(
             }
             "state" => {
                 let mut current = desktop_service.send(request)?;
+                if let Some(selection) = current["shellSelection"]["id"].as_str() {
+                    let last_selection = app.state::<Mutex<String>>();
+                    let mut shown = last_selection.lock().map_err(|_| "BUSY")?;
+                    if *shown != selection {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                            *shown = selection.to_owned();
+                        }
+                    }
+                }
                 current["startup"] = json!(app.autolaunch().is_enabled().unwrap_or(false));
                 Ok(current)
             }
@@ -101,6 +113,11 @@ async fn bridge(
                 })
                 .map_err(|_| "DENIED")?;
                 Ok(json!({}))
+            }
+            "installUpdate" => {
+                let result = desktop_service.send(request)?;
+                app.exit(0);
+                Ok(result)
             }
             "exit" => {
                 app.exit(0);
@@ -116,6 +133,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .manage(AtomicBool::new(false))
+        .manage(Mutex::new(String::new()))
         .manage(Mutex::new(PendingDrop::default()))
         .setup(|app| {
             let server_script = app
@@ -159,6 +177,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(drag) = event {
+                match drag {
+                    tauri::DragDropEvent::Enter { .. } => {
+                        let _ = window.emit("bridge-drag", true);
+                    }
+                    tauri::DragDropEvent::Leave | tauri::DragDropEvent::Drop { .. } => {
+                        let _ = window.emit("bridge-drag", false);
+                    }
+                    _ => {}
+                }
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let drop_state = window.state::<Mutex<PendingDrop>>();
                 if let Ok(mut batch) = drop_state.lock() {

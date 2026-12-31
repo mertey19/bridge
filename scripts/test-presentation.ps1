@@ -53,6 +53,11 @@ function Invoke-BridgeSlideTest {
   if(!$expectSuccess -and $reply.error -ne 'FOCUS'){throw "Expected FOCUS, received $($reply.error)"}
   if($expectSuccess){
     if ($reply.error -or !$reply.replayRejected){throw "Command $Operation failed: $($reply.error)"}
+    if ($Operation -eq 'laser') {
+      if (!$reply.pointed -or [BridgeTestFocus]::GetForegroundWindow() -ne $showHandle){throw 'Laser stole focus or failed to render'}
+      Write-Output 'Laser shown without focus change'
+      return
+    }
     if ($reply.name -ne $deck.Name){throw 'Wrong presentation target'}
     if ($Operation -ne 'exit' -and $reply.slide -ne $powerPoint.SlideShowWindows.Item(1).View.CurrentShowPosition) {throw 'Wrong position'}
     if ($Operation -eq 'exit' -and $reply.running){throw 'Unexpected running state'}
@@ -136,6 +141,7 @@ Write-Output "GetActiveObject HWND=$($office.HWND) shows=$($office.SlideShowWind
   Start-Sleep -Milliseconds 400
   Set-BridgeTestFocus $showHandle 'slide show'
   if ($window.View.CurrentShowPosition -ne 1){throw 'initial slide'}
+  Invoke-BridgeSlideTest laser $true
   Invoke-BridgeSlideTest next $true
   if ($window.View.CurrentShowPosition -ne 2){throw 'next'}
   Invoke-BridgeSlideTest previous $true
@@ -156,6 +162,7 @@ Write-Output "GetActiveObject HWND=$($office.HWND) shows=$($office.SlideShowWind
   Start-Sleep -Milliseconds 350
   Set-BridgeTestFocus $editorHandle 'test editor'
   if ([BridgeTestFocus]::GetForegroundWindow() -ne $editorHandle){throw 'test focus unavailable'}
+  Invoke-BridgeSlideTest laser $false
   Invoke-BridgeSlideTest next $false
   $editor.StandardInput.WriteLine('check')
   if ($editor.StandardOutput.ReadLine() -ne 'untouched' -or $window.View.CurrentShowPosition -ne 1){throw 'background action'}

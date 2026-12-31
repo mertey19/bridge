@@ -6,7 +6,16 @@ import os from 'node:os'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { pathToFileURL } from 'node:url'
-import { BridgePeer, addresses } from '../../crates/transport/peer.mjs'
+import {
+  windows,
+  registerExplorer,
+  explorerQueue,
+  fileNotifications,
+  startClipboard,
+} from '../../crates/platform/windows.mjs'
+import { windowsUpdates } from '../../crates/platform/updates.mjs'
+import { previewFile } from '../../crates/core/preview.mjs'
+import { BridgePeer, addresses, preferredAddress } from '../../crates/transport/peer.mjs'
 import { readBody, sendJson, decodeJson } from '../../crates/transport/tls.mjs'
 import {
   availablePath,
@@ -78,11 +87,33 @@ export async function startDesktop({
   const peer = new BridgePeer(profileDir, name)
   if (host === 'saved') {
     const savedHost = peer.setting('bind')
-    host = addresses().includes(savedHost) ? savedHost : '127.0.0.1'
+    host =
+      savedHost === 'auto'
+        ? preferredAddress()
+        : addresses().includes(savedHost)
+          ? savedHost
+          : '127.0.0.1'
   }
   await peer.open(host, port)
   const companion = web ? await startWebGateway(peer, stageUpload) : null
-  const discovery = process.env.BRIDGE_DISCOVERY !== '0' ? discover(peer) : null
+  const updates = windows ? windowsUpdates(peer) : null
+  const notices = windows ? fileNotifications(peer) : null
+  const selections = windows ? explorerQueue(profileDir) : null
+  const startDiscovery = () => (process.env.BRIDGE_DISCOVERY !== '0' ? discover(peer) : null)
+  let discovery = startDiscovery()
+  async function selectNetwork(choice) {
+    const address = choice === 'auto' ? preferredAddress() : choice
+    check(addresses().includes(address))
+    check(!peer.switching, 'BUSY')
+    if (address !== peer.host) {
+      check(!companion, 'BUSY')
+      await peer.listen(address, peer.port)
+      discovery?.close()
+      discovery = startDiscovery()
+      retriesByPin.clear()
+    }
+    peer.setting('bind', choice)
+  }
   let loginCode = randomBytes(9).toString('base64url')
   const sessionKey = randomBytes(32).toString('hex')
   let origin,
@@ -99,7 +130,16 @@ export async function startDesktop({
           ...peer.state(),
           inbox: peer.inbox,
           last: peer.setting('last'),
-          nextHost: peer.setting('bind') || host,
+          nextHost: peer.setting('bind') || peer.host,
+          suggestedHost: preferredAddress(),
+          windows,
+          explorer: peer.setting('explorer') === '1',
+          notifications: peer.setting('notifications') === '1',
+          shellSelection: peer.setting('explorer') === '1' ? selections?.peek() : undefined,
+          liveClipboard: peer.liveClipboard
+            ? { pin: peer.liveClipboard.pin, expires: peer.liveClipboard.expires }
+            : undefined,
+          update: updates?.state(),
           tray: peer.setting('tray') === '1',
           web: !!companion,
           discovery: discovery?.list(),
@@ -115,8 +155,35 @@ export async function startDesktop({
       case 'refresh':
         return await peer.refreshAddress(pin, command.address || peer.peer(pin))
       case 'bind':
-        check(addresses().includes(command.host))
-        peer.setting('bind', command.host)
+        await selectNetwork(command.host)
+        break
+      case 'previewFile':
+        return previewFile(peer, id)
+      case 'explorer':
+        await registerExplorer(command.value === true)
+        peer.setting(action, command.value === true ? '1' : '0')
+        break
+      case 'shellSelection':
+        check(selections && peer.setting('explorer') === '1', 'DENIED')
+        await selections.decide(peer, id, pin, command.accept)
+        break
+      case 'notifications':
+        check(windows, 'UNSUPPORTED')
+        peer.setting(action, command.value === true ? '1' : '0')
+        if (command.value !== true) notices.close()
+        break
+      case 'liveClipboard':
+        check(windows, 'UNSUPPORTED')
+        if (command.value === true) startClipboard(peer, pin)
+        else peer.liveClipboard?.stop()
+        break
+      case 'updates':
+        check(updates, 'UNSUPPORTED')
+        updates.enable(command.value === true)
+        break
+      case 'installUpdate':
+        check(updates, 'UNSUPPORTED')
+        await updates.install()
         break
       case 'tray':
         peer.setting('tray', command.value === true ? '1' : '0')
@@ -191,6 +258,7 @@ export async function startDesktop({
         peer.decideControl(id, command.accept)
         break
       case 'stop':
+        peer.liveClipboard?.stop()
         stopControls(peer)
         break
       case 'playback': {
@@ -199,6 +267,7 @@ export async function startDesktop({
         check(typeof operation === 'string' && operation.length <= 16)
         return await peer.call(pin, group, {
           op: operation,
+          ...(operation === 'laser' ? { x: command.x, y: command.y } : {}),
           player,
           id: randomUUID(),
           at: Date.now(),
@@ -226,7 +295,7 @@ export async function startDesktop({
     check('http://' + request.headers.host === origin, 'DENIED')
     response.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'",
+      "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'",
     )
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Referrer-Policy', 'no-referrer')
@@ -311,7 +380,10 @@ export async function startDesktop({
   let tick = 0
   const transferTimer = setInterval(() => {
     if (stopping) return
+    if (notices) notices.update(peer.setting('notifications') === '1')
     if (tick++ % 5 === 0) {
+      if (!companion && peer.setting('bind') === 'auto' && preferredAddress() !== peer.host)
+        void selectNetwork('auto').catch(() => {})
       for (const { pin } of peer.all('SELECT pin FROM peers WHERE port IS NOT NULL LIMIT 24'))
         void reconnect(pin)
     }
@@ -333,6 +405,8 @@ export async function startDesktop({
     clearInterval(transferTimer)
     server.close()
     server.closeAllConnections()
+    notices?.close()
+    updates?.stop()
     companion?.close()
     discovery?.close()
     peer.close()
