@@ -2,13 +2,21 @@
 
 This preview is intended for private networks and test content. A production security review and physical-device checks are outstanding.
 
+## Temporary Safari sessions
+
+The iPhone tab opens a separate listener on the selected IPv4 address and TCP port 47363. It checks the connecting subnet, Host and Origin. A phone gets a dedicated set of file and playback actions. It cannot call the desktop API. A 128-bit random invitation travels in the URL fragment. The browser removes it from the visible URL and receives a fresh session key in the first encrypted response. Both sides use TweetNaCl secretbox with a fresh random nonce per frame. Direction, increasing request numbers, operation and binary data are authenticated together. The server consumes the invitation once. Windows approval of the matching six-digit display code is required before any sharing.
+
+By default, local HTTP delivers the initial web page and scripts. This assumes a trusted network. **An active attacker who modifies the page can access the invitation, session keys and shared content.** The six digits do not authenticate a modified web page. Use the [trusted HTTPS configuration](APPLE.md#web-sharing-and-shortcuts) for authenticated delivery. If configured, the QR uses that HTTPS hostname on port 47363. A certificate error must be resolved before use. The original HTTPS single-use gateway on 47362 remains separate.
+
+Desktop approval enables file and text sharing. Allow PowerPoint and media individually. Presentation previews, speaker notes, arbitrary input, commands, device discovery and permanent pairing are outside this browser session. A phone upload is staged in the profile's private directory until you save or reject it. Disconnecting, turning off file sharing, expiry or normal shutdown discards pending transfers. A crash may leave a staging file. Saved items stay in Inbox. Removing an offer cannot revoke a copy already delivered to the browser. Do not share screenshots of active QR codes or invitation strings.
+
 ## Identity and transport
 
 Each desktop profile creates an EC certificate. Windows protects its private key with DPAPI for the current user. The macOS implementation uses Keychain through `security`. The iOS app and extension share a Keychain group. Rotation is manual. If you lose an identity, remove the pairing at both ends and pair again.
 
 Native peers use TLS 1.3. Bridge checks the SHA-256 fingerprint of the leaf certificate. The Node client checks the server pin and validity period before sending HTTP data. The server requests a client certificate and authorizes requests using the certificate on the connection. A display name or a discovery announcement conveys no permission.
 
-A QR invitation contains a random 256-bit token. It expires after 120 seconds and is reserved on the first valid request. Compare both fingerprints before approving. A rejected or expired attempt needs a new invitation.
+A native app pairing QR contains a random 256-bit token. It expires after 120 seconds and is reserved on the first valid request. Compare both fingerprints before approving. A rejected or expired attempt needs a new invitation.
 
 The default listener uses `127.0.0.1`. A user can select a private or link-local IPv4 address. There is no public address mode, port forwarding or IPv6 support. Bonjour can advertise a short identifier and address. A new endpoint must pass a pinned TLS exchange with the known identity. A forgotten peer cannot regain permission through discovery. The phone initiates connections and has no listening port.
 
@@ -53,4 +61,4 @@ The browser UI listens on a separate random loopback port. It checks Host and PO
 
 Tauri starts the bundled Node service. A private pipe passes the session credential to Rust. The local window has a limited command set. Native adapters accept defined operations only. Local software running as the current user and writable packages are inside the trust boundary.
 
-Mobile web sharing requires trusted HTTPS on a separate port. Browser sessions use Secure, HttpOnly, SameSite=Strict cookies and a CSRF value. Shortcuts use a single-use upload grant. Bridge does not change system certificate trust, firewall rules or privilege levels.
+The original Web and Shortcuts gateway requires trusted HTTPS on port 47362. Its browser sessions use Secure, HttpOnly, SameSite=Strict cookies and a CSRF value. Shortcuts use a single-use upload grant. Bridge does not change system certificate trust, firewall rules or privilege levels.

@@ -2,6 +2,8 @@
 
 **Verification status** · The Apple job builds the app and Share extension and runs XCTest on an iPhone simulator. Physical devices, signing and camera access require separate checks. BridgeKit is a dynamic Swift package shared by the application and tests.
 
+For a temporary Safari session without Xcode, follow [Connect an iPhone with Safari](../README.md#connect-an-iphone-with-safari). The instructions below cover the native app and its Share extension.
+
 ## Generate the project and run tests
 
 Use Xcode, XcodeGen, Python 3 and an installed iPhone simulator for iOS 17 or later. Swift Package Manager needs access to swift-certificates, swift-asn1 and swift-crypto for the first resolution. Review the resolved versions.

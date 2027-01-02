@@ -1,4 +1,8 @@
-# Bridge 1.1.1-alpha.1
+# Bridge 1.4.0-alpha.1
+
+The [Safari connection guide](../README.md#connect-an-iphone-with-safari) covers QR pairing, transfers and separate media and slide permissions. The phone browser session is independent of native iOS pairing. Tests with desktop WebKit do not establish physical iPhone compatibility.
+
+## Earlier Windows checks · 1.1.1
 
 **Local preview for Windows x64.** The desktop, web companion, installer text, screenshots and guides use English. New desktop profiles default to English. Saved language choices and optional Turkish translations remain available. English is the Apple development language and fallback.
 

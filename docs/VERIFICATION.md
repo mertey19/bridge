@@ -1,5 +1,16 @@
 # Verification record
 
+## Bridge 1.4.0-alpha.1 · Windows x64
+
+- The full Node suite passed 77 tests with no skips. The four phone tests cover single-use invitations, replay and origin rejection, approval, expiration, binary chunks, collisions, messages, control permissions and revocation. Both Rust tests, type checking, ESLint, rustfmt and Clippy passed.
+- `npm run test:phone` used Microsoft Edge for the desktop and Playwright WebKit for a mobile viewport. jsQR decoded the displayed QR. WebKit opened it, displayed the same six digits and exchanged multi-chunk data in both directions. The test compared the returned bytes, toggled permissions, disconnected, entered a new invitation manually and declined it. It checked layouts from 320 to 430 pixels wide.
+- A separate Windows check paired WebKit with WebView2 launched from the extracted NSIS payload, compared the saved Inbox bytes, received a link and verified that quitting cleared an unsaved offer. Both native desktop tests passed, including a double launch. The test now waits for its own WebView2 profile to be released before deleting temporary data.
+- A three-slide PowerPoint test moved from slide 1 to 2 and back, toggled blackout, rejected commands outside the show and exited. A silent Chrome playback session paused and resumed. The tests exercised real Windows helpers via native peers. The phone command dispatcher was tested separately with a controlled player.
+- All 59 installed application files matched the payload. A per-user upgrade from 1.3.0-alpha.1 preserved the existing device identity. The unsigned local NSIS installer was 26,216,540 bytes with SHA-256 `fd5ec094825c0b6c4eb6a6a2a654cff68d63fb04b565154e7fb53fd4351f55a8`.
+- Physical iPhone scanning, Wi-Fi reachability from a second device, Home Screen installation, Apple signing and macOS builds remain unverified. [Connection instructions](../README.md#connect-an-iphone-with-safari) cover the trust assumptions and transfer limits.
+
+## Earlier verification · 1.1.1
+
 **Bridge 1.1.1-alpha.1 · Windows x64**. The local test host ran Windows 10.0.26300, an AMD Ryzen 7 7435HS, 16,989,728,768 bytes of RAM, Node.js 24.18.0 and Rust 1.101.0. Distinct temporary identities and storage directories communicated over real TLS 1.3 sockets on IPv4 loopback. Device labels in the test output refer to those profiles.
 
 [Windows test extract](checks/windows-1.1.1.txt) · [Seven maintenance cases](BRIDGE-1.1.1-STATUS.md) · [Apple setup](APPLE.md) · [Physical test plan](DEMO.md)

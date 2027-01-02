@@ -6,18 +6,39 @@
 <p align="center">
   <a href="#get-started-on-windows">Get started</a> ·
   <a href="#share-and-recover-files">Sharing</a> ·
-  <a href="docs/APPLE.md">iPhone &amp; iPad</a> ·
+  <a href="#connect-an-iphone-with-safari">iPhone in Safari</a> · <a href="docs/APPLE.md">Native iOS</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="docs/VERIFICATION.md">Test results</a>
 </p>
 
-**1.3.0-alpha.1** · [Branch checks](https://github.com/mertey19/bridge/actions/workflows/bridge.yml?query=branch%3Atest%2Fbridge-1.3) · [Android](#android) · [iOS setup](docs/APPLE.md) · [Known limitations](docs/STATUS.md)
+**1.4.0-alpha.1** · [Branch checks](https://github.com/mertey19/bridge/actions/workflows/bridge.yml?query=branch%3Atest%2Fbridge-1.4) · [Android](#android) · [iOS setup](docs/APPLE.md) · [Known limitations](docs/STATUS.md)
 
 Bridge sends files directly between paired devices. No account or cloud storage is required. If a transfer stops, the receiver tells the sender where to resume. Bridge checks the completed file against its SHA-256 digest before putting it in the inbox.
 
 ![Three paired devices with a file delivered to the selected iPad](docs/images/recipients.png)
 
 > This is a test branch. Use test files on a trusted network. Windows and macOS packages are unsigned. The Android build uses a debug key.
+
+## Connect an iPhone with Safari
+
+A Mac, an Apple developer account and a native phone app are optional for this mode. Connect the PC and iPhone to the same trusted home network. A wired PC works with a phone on Wi-Fi.
+
+1. In the Windows app, choose **iPhone → Show QR code**. Pick the computer's home network address if more than one is available.
+2. Scan the QR with Camera, open it in Safari and allow local network access if prompted. The invitation is single-use and expires in two minutes.
+3. Compare all six digits. Choose **Approve** on Windows only if the numbers match. This opens a temporary session with **Files & text** enabled.
+4. On iPhone, pick **Photos & videos** or **Files**. On the PC, choose **Save** to accept each item into **Inbox**. In the opposite direction, select **Choose files** on Windows, then **Get file → Save** in Safari. Keep the page open during transfers.
+5. Use **Text or link** to send a message. Enable **PowerPoint** or **Media** on Windows separately for the corresponding controls. Keep one PowerPoint slide show in front. Start a supported Windows media player before using the media controls.
+6. Choose **Disconnect** on either device when done. For a shortcut, use **Share → Add to Home Screen** in Safari. When you return to that address, create a fresh invitation on the PC, expand **Enter the invitation manually** and type the code.
+
+| Share | PowerPoint | Media |
+| --- | --- | --- |
+| ![Safari file and text exchange](docs/images/phone-share.png) | ![Slide controls](docs/images/phone-slides.png) | ![Player and volume controls](docs/images/phone-media.png) |
+
+**Network and privacy.** This mode listens on TCP 47363 on the selected private address only while an invitation or session is active. The regular desktop pairing QR is for native apps. The new QR opens a Safari page. Use your own trusted network with client isolation off. The page is served over local HTTP by default. Authenticated encryption protects message and file payloads, but someone who can change that initial page can compromise the session. Avoid shared networks and sensitive content. [See the security notes](docs/SECURITY.md) and [trusted HTTPS configuration](docs/APPLE.md#web-sharing-and-shortcuts).
+
+**Limits.** One browser at a time, 256 MiB per file, up to eight offers and 512 MiB per direction, one hour per session and ten minutes without contact. Files on the phone are assembled in memory, so large videos depend on the available memory. The Home Screen shortcut needs Bridge running at the same address. Safari pairing is temporary. Folder sync, unattended clipboard access and remote keyboard input stay with the native clients.
+
+To run the browser test on a Windows development computer with Edge, run `npm run build`, `node node_modules/playwright-core/cli.js install webkit` and `npm run test:phone` on a trusted LAN. The test uses a disposable desktop profile and decodes the visible QR before sending synthetic files through WebKit. Physical iPhone testing is still needed.
 
 ## What changed in 1.3
 
@@ -49,7 +70,7 @@ Builds are in the local `out` directory. This preview has no public release. Bot
 | Package | How to run it |
 | --- | --- |
 | `Bridge-Tauri-Windows-x64.zip` | Extract into an empty folder. Keep `bridge.exe` beside `runtime` and launch it. Node.js is included. |
-| `Bridge-Tauri-Setup-x64-unsigned.exe` | Windows installer for a disposable test account. A clean installation and upgrade still need verification. |
+| `Bridge-Tauri-Setup-x64-unsigned.exe` | Windows x64 installer for the current user. Back up the profile before upgrading. |
 
 Compare the package with `out/SHA256SUMS` using `Get-FileHash`. When upgrading, quit Bridge and back up your profile and shared folders first. [Read the upgrade and rollback guide](docs/RELEASE-1.1.1.md).
 
