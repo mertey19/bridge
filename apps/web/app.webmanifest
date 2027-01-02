@@ -1,0 +1,10 @@
+{
+  "name":"Bridge",
+  "short_name":"Bridge",
+  "start_url":"/",
+  "scope":"/",
+  "display":"standalone",
+  "background_color":"#f3f6fb",
+  "theme_color":"#f3f6fb",
+  "icons":[{"src":"/icon.png","type":"image/png","sizes":"any"}]
+}

@@ -1,6 +1,6 @@
 {
   "name": "bridge-local",
-  "version": "1.3.0-alpha.1",
+  "version": "1.4.0-alpha.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
     "package": "node scripts/package.mjs",
     "native:stage": "node scripts/native.mjs",
     "native:build": "npm run build && npm run package && npm run native:stage && cd apps/desktop && tauri build --bundles nsis",
+    "test:phone": "node --test tests/phone.e2e.mjs",
     "test:native": "node --test tests/native.e2e.mjs"
   },
   "dependencies": {
@@ -25,7 +26,8 @@
     "qrcode.react": "^4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "selfsigned": "^5.5.0"
+    "selfsigned": "^5.5.0",
+    "tweetnacl": "1.0.3"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
@@ -34,6 +36,7 @@
     "@typescript-eslint/parser": "^8.53.0",
     "esbuild": "^0.27.0",
     "eslint": "^9.39.1",
+    "jsqr": "1.4.0",
     "playwright-core": "^1.57.0",
     "prettier": "^3.10.3",
     "typescript": "~5.9.3"

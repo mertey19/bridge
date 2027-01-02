@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "bridge"
-version = "1.3.0-alpha.1"
+version = "1.4.0-alpha.1"
 dependencies = [
  "bridge-core",
  "bridge-platform",
@@ -365,14 +365,14 @@ dependencies = [
 
 [[package]]
 name = "bridge-core"
-version = "1.3.0-alpha.1"
+version = "1.4.0-alpha.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "bridge-platform"
-version = "1.3.0-alpha.1"
+version = "1.4.0-alpha.1"
 dependencies = [
  "bridge-core",
  "rfd",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-transport"
-version = "1.3.0-alpha.1"
+version = "1.4.0-alpha.1"
 dependencies = [
  "percent-encoding",
  "reqwest 0.12.28",

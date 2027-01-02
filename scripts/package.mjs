@@ -69,9 +69,16 @@ for (const folder of [
   'protocol',
 ]) {
   for (const file of fs.readdirSync(folder))
-    if (/\.(json|mjs|ps1|sql|js|css|woff2|html|svg|txt)$/.test(file)) copyToRuntime(folder + '/' + file)
+    if (/\.(json|mjs|ps1|sql|js|css|woff2|html|svg|txt|png|webmanifest)$/.test(file))
+      copyToRuntime(folder + '/' + file)
 }
 copyToRuntime('apps/desktop/server.mjs')
+copyToRuntime('node_modules/tweetnacl/nacl-fast.js', 'apps/web/nacl.cjs')
+const phoneWire = path.join(runtimeDir, 'apps/web/phone-wire.mjs')
+fs.writeFileSync(
+  phoneWire,
+  fs.readFileSync(phoneWire, 'utf8').replace("from 'tweetnacl'", "from './nacl.cjs'"),
+)
 await build({
   entryPoints: ['node_modules/selfsigned/index.js'],
   platform: 'node',

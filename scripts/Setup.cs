@@ -8,7 +8,7 @@ class BridgeInstaller
 {
     static string ExtractRuntime(string installRoot)
     {
-        string installDirectory = Path.GetFullPath(Path.Combine(installRoot, "Bridge-1.3.0-alpha.1"));
+        string installDirectory = Path.GetFullPath(Path.Combine(installRoot, "Bridge-1.4.0-alpha.1"));
         if (Directory.Exists(installDirectory))
             throw new IOException("Destination already exists: " + installDirectory);
         Directory.CreateDirectory(installDirectory);
@@ -40,7 +40,7 @@ class BridgeInstaller
             }
             string installRoot =
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
-            if (MessageBox.Show("Bridge 1.3.0 alpha 1 · Windows x64\nRequires Node.js 24.12 or later.\n" + installRoot +
+            if (MessageBox.Show("Bridge 1.4.0 alpha 1 · Windows x64\nRequires Node.js 24.12 or later.\n" + installRoot +
                                     "\nInstall Bridge here?",
                                 "Bridge", MessageBoxButtons.OKCancel) != DialogResult.OK)
                 return 1;

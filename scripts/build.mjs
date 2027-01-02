@@ -2,6 +2,14 @@ import { build } from 'esbuild'
 import fs from 'node:fs'
 const root = 'apps/desktop/'
 await build({
+  entryPoints: ['apps/web/phone-client.js'],
+  bundle: true,
+  outfile: root + 'dist/phone.js',
+  minify: true,
+  target: 'safari15',
+})
+fs.copyFileSync(root + 'src-tauri/icons/icon.png', root + 'dist/phone.png')
+await build({
   entryPoints: [root + 'src/app.tsx'],
   bundle: true,
   external: ['*.woff2'],

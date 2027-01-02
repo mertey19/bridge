@@ -19,7 +19,7 @@ test('Windows setup payload and loopback launch', async (context) => {
   }
   const runtimeDir =
     process.platform === 'win32'
-      ? path.join(parent, 'Bridge-1.3.0-alpha.1')
+      ? path.join(parent, 'Bridge-1.4.0-alpha.1')
       : path.resolve('out/runtime')
   const { startDesktop } = await import(
     pathToFileURL(path.join(runtimeDir, 'apps/desktop/server.mjs'))

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Bridge" />
+    <meta name="theme-color" content="#f3f6fb" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/phone.css" />
+    <title>Bridge</title>
+    <script defer src="/phone.js"></script>
+  </head>
+  <body>
+    <header>
+      <img alt="" src="/icon.png" width="38" height="38" /><strong>Bridge</strong
+      ><span id="network">Local session</span>
+    </header>
+    <main>
+      <section id="join" class="sheet">
+        <div class="eyebrow">iPhone &amp; iPad</div>
+        <h1>Connect to your PC</h1>
+        <p>
+          On your computer, open Bridge → iPhone → Show QR code. Scan it with Camera or enter the
+          invitation below.
+        </p>
+        <label for="code">Invitation</label>
+        <input
+          id="code"
+          type="password"
+          placeholder="Enter code"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <button id="connect" class="primary">Connect</button>
+      </section>
+      <section id="pending" class="sheet" hidden>
+        <div class="eyebrow">Pairing request</div>
+        <h1>Check this code</h1>
+        <output id="digits"></output>
+        <p>If both screens match, choose <b>Approve</b> on your computer.</p>
+      </section>
+      <section id="connected" hidden>
+        <nav aria-label="Tools">
+          <button data-tab="share" aria-pressed="true">Share</button
+          ><button data-tab="slides">Slides</button><button data-tab="media">Media</button>
+        </nav>
+        <section id="share" class="tool">
+          <h1>Send to PC</h1>
+          <section data-grant="files">
+            <div class="pickers">
+              <label
+                ><svg viewBox="0 0 24 24">
+                  <rect x="3" y="3" width="18" height="18" rx="4" />
+                  <circle cx="9" cy="9" r="2" />
+                  <path d="M3 17l4-4 4 4 5-6 5 5" /></svg
+                >Photos &amp; videos<input
+                  id="photos"
+                  type="file"
+                  accept="image/*,video/*"
+                  multiple
+              /></label>
+              <label
+                ><svg viewBox="0 0 24 24">
+                  <path
+                    d="M3 6a2 2 0 012-2h5l3 3h6a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2Z M3 10h18"
+                  /></svg
+                >Files<input id="files" type="file" multiple
+              /></label>
+            </div>
+            <small>Up to 256 MiB per file. Keep this screen open.</small>
+            <div class="sheet compose">
+              <label for="draft">Text or link</label>
+              <textarea
+                id="draft"
+                rows="3"
+                placeholder="Type or paste here…"
+                maxlength="8192"
+              ></textarea>
+              <button id="send" class="primary">Send to PC</button>
+            </div>
+            <h2>From PC</h2>
+            <div id="offers" class="sheet"></div>
+          </section>
+          <p class="disabled">Enable Files &amp; text on your computer.</p>
+        </section>
+        <section id="slides" class="tool" hidden>
+          <h1>PowerPoint</h1>
+          <div data-grant="presentation">
+            <div class="display">
+              <small>Slide show</small><strong id="slide">Ready</strong
+              ><span id="deck">Keep PowerPoint in front on your PC.</span>
+            </div>
+            <div class="keys" data-group="presentation">
+              <button data-op="previous">← Previous</button
+              ><button data-op="next" class="primary">Next →</button
+              ><button data-op="start">Start</button
+              ><button data-op="black" id="black">Black out</button
+              ><button data-op="status">Refresh</button><button data-op="exit">End show</button>
+            </div>
+          </div>
+          <p class="disabled">
+            Enable PowerPoint on your computer. Open one deck and keep it in front.
+          </p>
+        </section>
+        <section id="media" class="tool" hidden>
+          <h1>Media</h1>
+          <div data-grant="media">
+            <div class="display">
+              <small id="playing">Now playing</small><strong id="track">PC player</strong
+              ><span id="volume">Refresh to see the current player.</span>
+            </div>
+            <div class="keys triple" data-group="media">
+              <button data-op="previous">Previous</button
+              ><button class="primary" data-op="toggle">Play / pause</button
+              ><button data-op="next">Next</button> <button data-op="rewind">−10 s</button
+              ><button data-op="status">Refresh</button><button data-op="forward">+10 s</button>
+              <button data-op="quieter">Vol −</button><button data-op="mute">Mute</button
+              ><button data-op="louder">Vol +</button>
+            </div>
+          </div>
+          <p class="disabled">
+            Enable Media on your computer. Start a supported player there first.
+          </p>
+        </section>
+      </section>
+      <aside id="feedback" hidden>
+        <progress max="1" id="progress" hidden></progress>
+        <div id="notice" role="status"></div>
+      </aside>
+      <button id="leave" hidden>Disconnect</button>
+      <footer>
+        <p>Use only on a trusted Wi-Fi network.</p>
+        <details>
+          <summary>Add Bridge to your Home Screen</summary>
+          <p>
+            In Safari, tap Share → Add to Home Screen. Next time, show a new invitation on the same
+            PC and enter its code here. This shortcut needs Bridge running at the same address.
+          </p>
+        </details>
+      </footer>
+    </main>
+  </body>
+</html>
