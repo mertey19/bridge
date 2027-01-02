@@ -51,6 +51,7 @@ async function launchDesktop(program, root, launchIndex) {
     if (child.exitCode === null) child.kill()
     await exit
     if (browser?.isConnected()) await browser.close()
+    await webviewTest.waitForProfileRelease()
   }
 }
 test(

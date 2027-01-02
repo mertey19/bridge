@@ -16,6 +16,27 @@ export async function webviewLaunch(profile) {
   const { port } = reservation.address()
   await new Promise((resolve) => reservation.close(resolve))
   return {
+    async waitForProfileRelease() {
+      if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS === 'true') return
+      // WebView2 can still be writing its cache after the Tauri process has exited.
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; $deadline=(Get-Date).AddSeconds(12); " +
+            `while(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ` +
+            'Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:BRIDGE_TEST_WEBVIEW) }) {' +
+            'if((Get-Date) -gt $deadline){throw "Test WebView2 did not release its profile"}; Start-Sleep -Milliseconds 150 }',
+        ],
+        {
+          env: { ...process.env, BRIDGE_TEST_WEBVIEW: profile },
+          windowsHide: true,
+          timeout: 16000,
+        },
+      )
+    },
     environment: {
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
