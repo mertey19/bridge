@@ -29,6 +29,8 @@ import {
 import { openItem, clipboard } from '../../crates/platform/content.mjs'
 import { stopControls } from '../../crates/platform/actions.mjs'
 import { manageShare } from '../../crates/core/sync.mjs'
+import { startPhone } from '../web/phone.mjs'
+import { maxFile as phoneFileLimit } from '../web/phone-wire.mjs'
 import { startWebGateway } from '../web/server.mjs'
 import { discover } from '../../crates/transport/discovery.mjs'
 
@@ -98,6 +100,8 @@ export async function startDesktop({
   }
   await peer.open(host, port)
   const companion = web ? await startWebGateway(peer, stageUpload) : null
+  let phone,
+    startingPhone = false
   const updates = windows ? windowsUpdates(peer) : null
   const notices = windows ? fileNotifications(peer) : null
   const selections = windows ? explorerQueue(profileDir) : null
@@ -130,6 +134,7 @@ export async function startDesktop({
       case 'state':
         return {
           ...peer.state(),
+          phone: phone?.state(),
           inbox: peer.inbox,
           last: peer.setting('last'),
           nextHost: peer.setting('bind') || peer.host,
@@ -260,6 +265,7 @@ export async function startDesktop({
         peer.decideControl(id, command.accept)
         break
       case 'stop':
+        phone?.stop()
         peer.liveClipboard?.stop()
         stopControls(peer)
         break
@@ -279,6 +285,25 @@ export async function startDesktop({
         return await peer.call(pin, 'monitor')
       case 'sync':
         return await manageShare(peer, command)
+      case 'phone': {
+        if (command.op === 'start') {
+          check(!startingPhone && !phone?.state(), 'BUSY')
+          const address = command.host || preferredAddress()
+          check(address !== '127.0.0.1' && addresses().includes(address), 'OFFLINE')
+          startingPhone = true
+          try {
+            const connecting = await startPhone(peer, address)
+            if (stopping) connecting.stop()
+            else phone = connecting
+          } finally {
+            startingPhone = false
+          }
+        } else {
+          check(phone, 'EXPIRED')
+          phone.desktop(command)
+        }
+        break
+      }
       case 'web':
         check(companion, 'UNAVAILABLE')
         return companion.issue(command.scope, id)
@@ -327,6 +352,23 @@ export async function startDesktop({
       check(activeUploads < 2, 'BUSY')
       const pin = request.headers['x-peer'],
         kind = request.headers['x-kind']
+      if (phone && pin === phone.id) {
+        const recipient = phone
+        recipient.requireFiles()
+        check(kind === 'file', 'INVALID')
+        const name = validateFileName(decodeURIComponent(request.headers['x-name']))
+        activeUploads++
+        let staged
+        try {
+          staged = await stageUpload(peer, request, name, 'file', phoneFileLimit)
+          const offered = recipient.offer(staged, name, fs.statSync(staged).size)
+          staged = undefined
+          return sendJson(response, offered)
+        } finally {
+          activeUploads--
+          if (staged) fs.rmSync(staged, { force: true })
+        }
+      }
       peer.peer(pin, kind)
       const uploadName = validateFileName(decodeURIComponent(request.headers['x-name']))
       activeUploads++
@@ -409,6 +451,7 @@ export async function startDesktop({
     server.closeAllConnections()
     notices?.close()
     updates?.stop()
+    phone?.stop()
     companion?.close()
     discovery?.close()
     peer.close()

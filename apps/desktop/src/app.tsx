@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QRCodeSVG } from 'qrcode.react'
 import {
+  Smartphone,
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
@@ -51,6 +52,7 @@ import { listen } from '@tauri-apps/api/event'
 import turkish from './tr.json'
 import protocol from '../../../protocol/v1.json'
 import { BridgeLines, PairArtwork, FolderArtwork } from './artwork'
+import { PhonePanel, type PhoneState } from './phone'
 import { RecoveryPanel } from './recovery'
 import { DevicePortrait, RateGraph, TransferNotice } from './experience'
 import './app.css'
@@ -86,6 +88,7 @@ type Transfer = {
   rates?: number[]
 }
 type DesktopState = {
+  phone?: PhoneState | null
   miniShortcut?: boolean
   tray?: boolean
   startup?: boolean
@@ -792,6 +795,11 @@ const sections = {
     title: 'Devices',
     subtitle: 'Manage your devices and sharing permissions.',
   },
+  phone: {
+    icon: Smartphone,
+    title: 'iPhone',
+    subtitle: 'Share and control from Safari on your home network.',
+  },
   transfers: {
     icon: ArrowLeftRight,
     title: 'Transfers',
@@ -1341,10 +1349,14 @@ function App() {
       <Wifi />
       <div>
         <b>
-          {loopbackOnly ? translate('This computer only') : translate('Available on local network')}
+          {desktop.phone
+            ? 'iPhone · Safari'
+            : loopbackOnly
+              ? translate('This computer only')
+              : translate('Available on local network')}
         </b>
         <small>
-          {desktop.host}:{desktop.port}
+          {desktop.phone ? desktop.phone.origin : desktop.host + ':' + desktop.port}
         </small>
       </div>
     </div>
@@ -1479,6 +1491,12 @@ function App() {
             <h1>{translate(activeSection.title)}</h1>
             <small className="subtitle">{translate(activeSection.subtitle)}</small>
           </div>
+          {tab === 'devices' && !mini && !desktop.phone && (
+            <button onClick={() => setTab('phone')}>
+              <Smartphone />
+              {translate('Connect iPhone')}
+            </button>
+          )}
           {tab === 'devices' && device && addDeviceButton}
           {tab === 'transfers' && (
             <button onClick={() => dispatchAction('openFolder')}>
@@ -1488,6 +1506,48 @@ function App() {
           )}
         </header>
         {!dialogMode && alert}
+        {!mini && tab === 'phone' && (
+          <PhonePanel
+            key={desktop.phone?.id || 'idle'}
+            english={isEnglish}
+            state={desktop.phone}
+            addresses={desktop.addresses}
+            preferred={desktop.suggestedHost}
+            native={native}
+            run={runAction}
+            call={callDesktop}
+            upload={(file, id) =>
+              postToDesktop('/upload', file, {
+                'X-Peer': id,
+                'X-Kind': 'file',
+                'X-Name': encodeURIComponent(file.name),
+              })
+            }
+          />
+        )}
+        {!mini && tab !== 'phone' && desktop.phone && (
+          <div className="session-bar">
+            <Smartphone />
+            <span>
+              iPhone ·{' '}
+              {desktop.phone.phase === 'connected'
+                ? translate('Connected')
+                : translate('Pairing request')}
+            </span>
+            <button onClick={() => setTab('phone')}>{translate('View session')}</button>
+            <button
+              className="danger"
+              onClick={() =>
+                dispatchAction('phone', {
+                  op: 'stop',
+                  session: desktop.phone?.id,
+                })
+              }
+            >
+              {translate('Disconnect')}
+            </button>
+          </div>
+        )}
         <TransferNotice
           jobs={desktop.jobs}
           destination={(pin) => desktop.peers.find((peer) => peer.pin === pin)?.name || ''}

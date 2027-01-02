@@ -33,6 +33,7 @@ pub fn validate_command(request: &Value) -> Result<(), String> {
             | "sync"
             | "web"
             | "webStop"
+            | "phone"
             | "exit"
             | "pick"
             | "folderPick"

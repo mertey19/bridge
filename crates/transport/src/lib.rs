@@ -128,6 +128,14 @@ impl DesktopService {
     }
     pub fn shutdown(&self) {
         if let Ok(mut child) = self.child.lock() {
+            // EOF lets the service revoke phone access and remove unsaved offers before exit.
+            drop(child.stdin.take());
+            for _ in 0..40 {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
             let _ = child.kill();
             let _ = child.wait();
         }

@@ -275,5 +275,10 @@
   "Full screen": "Tam ekran",
   "Leave full screen": "Tam ekrandan çık",
   "Presentation permission required": "Sunum izni gerekli",
-  "Share the current and next slides and private notes only with trusted presenters.": "Geçerli ve sonraki slaytları ve özel notları yalnızca güvendiğiniz sunum yapan kişilerle paylaşın."
+  "Share the current and next slides and private notes only with trusted presenters.": "Geçerli ve sonraki slaytları ve özel notları yalnızca güvendiğiniz sunum yapan kişilerle paylaşın.",
+  "iPhone": "iPhone",
+  "Share and control from Safari on your home network.": "Ev ağında Safari üzerinden paylaş ve yönet.",
+  "Connect iPhone": "iPhone bağla",
+  "View session": "Oturumu göster",
+  "Disconnect": "Bağlantıyı kes"
 }
